@@ -129,6 +129,8 @@ class LocalBoostServer(
             path == "/manifest.json" -> sendText(out, 200, "OK", "application/json", addonProxy.buildManifestJson())
             path.startsWith("/stream/") && path.endsWith(".json") -> handleAddonRoute(out, "stream", path)
             path.startsWith("/subtitles/") && path.endsWith(".json") -> handleAddonRoute(out, "subtitles", path)
+            path.startsWith("/catalog/") && path.endsWith(".json") -> handleAddonRoute(out, "catalog", path)
+            path.startsWith("/meta/") && path.endsWith(".json") -> handleAddonRoute(out, "meta", path)
             path == "/api/status" -> sendText(out, 200, "OK", "application/json", buildStatusJson())
             path == "/api/wrap" -> handleWrap(out, query)
             path == "/boost" -> {
@@ -149,12 +151,14 @@ class LocalBoostServer(
 
     private fun handleAddonRoute(out: OutputStream, resource: String, path: String) {
         val inner = path.removePrefix("/$resource/").removeSuffix(".json")
-        val type = inner.substringBefore('/')
-        val id = URLDecoder.decode(inner.substringAfter('/', ""), "UTF-8")
+        val segments = inner.split('/').filter { it.isNotBlank() }
+        val type = segments.getOrElse(0) { "" }
+        val id = URLDecoder.decode(segments.getOrElse(1) { "" }, "UTF-8")
+        val extra = if (segments.size >= 3) segments.drop(2).joinToString("/") else null
         val body = if (resource == "stream") {
             addonProxy.fetchAndRewriteStreams(type, id)
         } else {
-            addonProxy.proxyPassthrough(resource, type, id)
+            addonProxy.proxyPassthrough(resource, type, id, extra)
         }
         sendText(out, 200, "OK", "application/json", body)
     }

@@ -14,12 +14,15 @@ data class RoutingActivationResult(
     val backupToSave: AddonRoutingBackup,
     val upstreamsToProxy: List<UpstreamAddon>,
     val addonsToPushToNuvio: List<NuvioRemoteAddon>,
+    val pausedCount: Int,
+    val keptEnabledCount: Int,
 )
 
 /**
  * Dynamically swaps Nuvio's active addon list between:
- * - **Boost ON:** disables the original addons inside Nuvio and routes everything through the
- *   local Nuvio Boost companion addon (`http://127.0.0.1:<port>/manifest.json`).
+ * - **Boost ON:** keeps catalog/meta/subtitle-only addons enabled natively in Nuvio (so home screen,
+ *   search, and posters never break!), disables only stream-providing addons in Nuvio, and inserts
+ *   the local Nuvio Boost companion addon (`http://127.0.0.1:<port>/manifest.json`) at position 0.
  * - **Boost OFF / Stopped:** removes the local Boost addon and restores the exact original
  *   `enabled` flags and `sort_order` from the saved backup snapshot.
  */
@@ -31,12 +34,12 @@ object DynamicAddonRouter {
         currentRemoteAddons: List<NuvioRemoteAddon>,
         existingBackup: AddonRoutingBackup?,
         localManifestUrl: String,
+        discoveredResources: Map<String, List<String>> = emptyMap(),
     ): RoutingActivationResult {
         val cleanRemote = currentRemoteAddons
             .filterNot { NuvioCloudSyncClient.isLocalBoostUrl(it.url) }
             .distinctBy { NuvioCloudSyncClient.ensureManifestSuffix(it.url) }
 
-        // Preserve original enabled states if routing was already active when re-syncing.
         val originalByUrl = existingBackup
             ?.takeIf { it.profileId == profileId && it.routingActive }
             ?.originalAddons
@@ -55,14 +58,18 @@ object DynamicAddonRouter {
         }
 
         val upstreams = savedOriginals.map { addon ->
+            val resources = discoveredResources[addon.url].orEmpty()
             UpstreamAddon(
                 id = addon.url,
                 name = addon.name.ifBlank { deriveNameFromUrl(addon.url) },
                 manifestUrl = addon.url,
                 enabled = addon.enabled,
+                resources = resources,
             )
         }
 
+        var pausedCount = 0
+        var keptEnabledCount = 0
         val pushed = buildList {
             add(
                 NuvioRemoteAddon(
@@ -73,7 +80,15 @@ object DynamicAddonRouter {
                 ),
             )
             savedOriginals.forEachIndexed { idx, addon ->
-                add(addon.copy(enabled = false, sortOrder = idx + 1))
+                val resources = discoveredResources[addon.url].orEmpty()
+                val providesStreams = resources.isEmpty() || resources.any { it.equals("stream", ignoreCase = true) }
+                val shouldKeepEnabledInNuvio = addon.enabled && !providesStreams
+                if (shouldKeepEnabledInNuvio) {
+                    keptEnabledCount += 1
+                } else if (addon.enabled) {
+                    pausedCount += 1
+                }
+                add(addon.copy(enabled = shouldKeepEnabledInNuvio, sortOrder = idx + 1))
             }
         }
 
@@ -85,6 +100,8 @@ object DynamicAddonRouter {
             ),
             upstreamsToProxy = upstreams,
             addonsToPushToNuvio = pushed,
+            pausedCount = pausedCount,
+            keptEnabledCount = keptEnabledCount,
         )
     }
 
@@ -100,7 +117,6 @@ object DynamicAddonRouter {
         val result = mutableListOf<NuvioRemoteAddon>()
         val seen = mutableSetOf<String>()
 
-        // Restore saved original order and enabled states first.
         backup.originalAddons.forEach { orig ->
             val key = NuvioCloudSyncClient.ensureManifestSuffix(orig.url)
             if (seen.add(key)) {
@@ -108,7 +124,6 @@ object DynamicAddonRouter {
             }
         }
 
-        // Preserve any brand-new non-local addons added while Boost was active.
         cleanCurrent.forEach { cur ->
             val key = NuvioCloudSyncClient.ensureManifestSuffix(cur.url)
             if (seen.add(key)) {

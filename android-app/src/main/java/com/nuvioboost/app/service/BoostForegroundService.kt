@@ -14,10 +14,9 @@ import androidx.core.app.NotificationCompat
 import com.nuvioboost.app.data.BoostStore
 import com.nuvioboost.app.network.AndroidBoostController
 import com.nuvioboost.app.ui.MainActivity
+import com.nuvioboost.core.addon.AddonHealthStatus
 import com.nuvioboost.core.addon.UpstreamAddon
 import com.nuvioboost.core.companion.DynamicAddonRouter
-import com.nuvioboost.core.companion.MarketplaceAddon
-import com.nuvioboost.core.companion.MarketplaceClient
 import com.nuvioboost.core.companion.NuvioBackendConfig
 import com.nuvioboost.core.companion.NuvioCloudSyncClient
 import com.nuvioboost.core.companion.NuvioProfileInfo
@@ -72,6 +71,7 @@ data class BoostUiSnapshot(
     val limitMobileBytes: Long = 1_000_000_000L,
     val liveMobileConns: Int = 0,
     val upstreams: List<UpstreamAddon> = emptyList(),
+    val addonHealth: Map<String, AddonHealthStatus> = emptyMap(),
     val downloads: List<DownloadTaskItem> = emptyList(),
     val torrents: List<TorrentStatusSnapshot> = emptyList(),
     // Companion Sync state
@@ -82,12 +82,6 @@ data class BoostUiSnapshot(
     val routedOriginalCount: Int = 0,
     val syncBusy: Boolean = false,
     val syncMessage: String? = null,
-    // Marketplace state
-    val marketAddons: List<MarketplaceAddon> = emptyList(),
-    val marketSource: String = "",
-    val marketPage: Int = 1,
-    val marketLoading: Boolean = false,
-    val marketError: String? = null,
 )
 
 class BoostForegroundService : Service() {
@@ -102,17 +96,11 @@ class BoostForegroundService : Service() {
     private lateinit var httpDownloader: BoostedHttpDownloader
     private lateinit var server: LocalBoostServer
     private lateinit var syncClient: NuvioCloudSyncClient
-    private lateinit var marketClient: MarketplaceClient
 
     private val downloadItems = mutableListOf<DownloadTaskItem>()
     @Volatile private var nuvioProfiles: List<NuvioProfileInfo> = emptyList()
     @Volatile private var syncBusy = false
     @Volatile private var syncMessage: String? = null
-    @Volatile private var marketAddons: List<MarketplaceAddon> = emptyList()
-    @Volatile private var marketSource = ""
-    @Volatile private var marketPage = 1
-    @Volatile private var marketLoading = false
-    @Volatile private var marketError: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -150,7 +138,6 @@ class BoostForegroundService : Service() {
             prefsProvider = { store.loadBoostPrefs() },
         )
         syncClient = NuvioCloudSyncClient(controller.wifiHttpClient)
-        marketClient = MarketplaceClient(controller.wifiHttpClient)
         server = LocalBoostServer(
             requestedPort = initialPrefs.proxyPort,
             network = controller,
@@ -191,8 +178,9 @@ class BoostForegroundService : Service() {
                     syncMessage = "Sync check: ${err.message}"
                     publishSnapshot()
                 }
+            } else if (initialUpstreams.isNotEmpty()) {
+                probeAllAddonsInternal()
             }
-            loadMarketplace(page = 1, append = false)
         }
 
         serviceScope.launch {
@@ -232,7 +220,7 @@ class BoostForegroundService : Service() {
         store.saveBoostPrefs(newPrefs)
         controller.updatePrefs(newPrefs)
 
-        // Dynamically toggle Nuvio addons when Boost Mode flips ON/OFF!
+        // Dynamically toggle stream addons in Nuvio when Boost Mode flips ON/OFF.
         if (store.loadNuvioSession() != null && newPrefs.autoRouteNuvioAddons) {
             if (!oldPrefs.enabled && newPrefs.enabled) {
                 syncAndRouteAddons()
@@ -254,6 +242,79 @@ class BoostForegroundService : Service() {
         publishSnapshot()
         updateNotification()
     }
+
+    // region Addon Management & Probing
+
+    fun addCustomAddon(rawUrl: String, label: String = "") {
+        serviceScope.launch {
+            syncBusy = true
+            syncMessage = "Checking addon manifest…"
+            publishSnapshot()
+            val normalized = NuvioCloudSyncClient.ensureManifestSuffix(rawUrl)
+            val probe = server.addonProxy.probeManifest(normalized)
+            val name = label.trim()
+                .ifBlank { probe.name.orEmpty() }
+                .ifBlank { normalized.substringAfter("://").substringBefore('/') }
+
+            val existing = store.loadUpstreamAddons().toMutableList()
+            val idx = existing.indexOfFirst { NuvioCloudSyncClient.ensureManifestSuffix(it.manifestUrl) == normalized }
+            val updatedItem = UpstreamAddon(
+                id = normalized,
+                name = name,
+                manifestUrl = normalized,
+                enabled = true,
+                resources = probe.resources,
+            )
+            if (idx >= 0) existing[idx] = updatedItem else existing.add(updatedItem)
+            store.saveUpstreamAddons(existing)
+
+            // If signed into Nuvio, sync it cleanly.
+            if (store.loadNuvioSession() != null && store.loadBoostPrefs().enabled && store.loadBoostPrefs().autoRouteNuvioAddons) {
+                runCatching { syncAndRouteAddonsInternal() }
+                    .onFailure { e -> syncMessage = "Added locally (Nuvio sync failed: ${e.message})" }
+            } else {
+                syncMessage = if (probe.ok) {
+                    "Added $name (${probe.resources.ifEmpty { listOf("unknown") }.joinToString(", ")})"
+                } else {
+                    "Added $name (warning: ${probe.error})"
+                }
+            }
+            syncBusy = false
+            publishSnapshot()
+        }
+    }
+
+    fun testAllAddons() {
+        serviceScope.launch {
+            syncBusy = true
+            syncMessage = "Testing addon manifests…"
+            publishSnapshot()
+            probeAllAddonsInternal()
+            syncBusy = false
+            publishSnapshot()
+        }
+    }
+
+    private fun probeAllAddonsInternal() {
+        val current = store.loadUpstreamAddons()
+        var okCount = 0
+        val updated = current.map { addon ->
+            val probe = server.addonProxy.probeManifest(addon.manifestUrl)
+            if (probe.ok) {
+                okCount += 1
+                addon.copy(
+                    name = addon.name.ifBlank { probe.name ?: addon.name },
+                    resources = probe.resources.ifEmpty { addon.resources },
+                )
+            } else {
+                addon
+            }
+        }
+        store.saveUpstreamAddons(updated)
+        syncMessage = "Tested ${current.size} addon(s): $okCount reachable"
+    }
+
+    // endregion
 
     // region Nuvio Companion Sync & Dynamic Addon Routing
 
@@ -280,11 +341,19 @@ class BoostForegroundService : Service() {
                 if (store.loadBoostPrefs().enabled && store.loadBoostPrefs().autoRouteNuvioAddons) {
                     syncAndRouteAddonsInternal()
                 } else {
-                    // Pull addons into local upstream list without disabling yet.
                     val remote = syncClient.pullAddons(cfg, savedSession, activeProfile)
                     val imported = remote
                         .filterNot { NuvioCloudSyncClient.isLocalBoostUrl(it.url) }
-                        .map { UpstreamAddon(it.url, it.name.ifBlank { it.url.substringAfter("://").substringBefore('/') }, it.url, it.enabled) }
+                        .map { addon ->
+                            val probe = server.addonProxy.probeManifest(addon.url)
+                            UpstreamAddon(
+                                id = addon.url,
+                                name = addon.name.ifBlank { probe.name ?: addon.url.substringAfter("://").substringBefore('/') },
+                                manifestUrl = addon.url,
+                                enabled = addon.enabled,
+                                resources = probe.resources,
+                            )
+                        }
                     store.saveUpstreamAddons(imported)
                     syncMessage = "Synced ${imported.size} addon(s) from Nuvio"
                 }
@@ -329,7 +398,7 @@ class BoostForegroundService : Service() {
     fun syncAndRouteAddons() {
         serviceScope.launch {
             syncBusy = true
-            syncMessage = "Syncing & routing Nuvio addons…"
+            syncMessage = "Syncing & probing Nuvio addons…"
             publishSnapshot()
             runCatching { syncAndRouteAddonsInternal() }
                 .onFailure { e -> syncMessage = "Sync error: ${e.message}" }
@@ -342,16 +411,29 @@ class BoostForegroundService : Service() {
         val cfg = store.loadBackendConfig()
         val session = ensureValidSession()
         val remote = syncClient.pullAddons(cfg, session, session.profileId)
+
+        // Probe every non-local addon manifest so we only disable stream addons inside Nuvio,
+        // keeping catalog/meta/subtitle-only addons enabled natively for full reliability.
+        val discoveredResources = mutableMapOf<String, List<String>>()
+        remote.filterNot { NuvioCloudSyncClient.isLocalBoostUrl(it.url) }.forEach { addon ->
+            val key = NuvioCloudSyncClient.ensureManifestSuffix(addon.url)
+            val probe = server.addonProxy.probeManifest(key)
+            if (probe.ok && probe.resources.isNotEmpty()) {
+                discoveredResources[key] = probe.resources
+            }
+        }
+
         val result = DynamicAddonRouter.activateRouting(
             profileId = session.profileId,
             currentRemoteAddons = remote,
             existingBackup = store.loadRoutingBackup(),
             localManifestUrl = server.manifestUrl,
+            discoveredResources = discoveredResources,
         )
         store.saveRoutingBackup(result.backupToSave)
         store.saveUpstreamAddons(result.upstreamsToProxy)
         syncClient.pushAddons(cfg, session, result.addonsToPushToNuvio, session.profileId)
-        syncMessage = "Routing ${result.upstreamsToProxy.size} Nuvio addon(s) through Boost (originals paused in Nuvio)"
+        syncMessage = "Routed ${result.pausedCount} stream addon(s) via Boost · kept ${result.keptEnabledCount} catalog/meta addon(s) active in Nuvio"
     }
 
     fun restoreNuvioAddons() {
@@ -390,121 +472,6 @@ class BoostForegroundService : Service() {
             store.saveNuvioSession(refreshed)
             refreshed
         }
-    }
-
-    // endregion
-
-    // region Marketplace (stremio-addons.net + fallbacks)
-
-    fun loadMarketplace(page: Int = 1, append: Boolean = false) {
-        serviceScope.launch {
-            marketLoading = true
-            marketError = null
-            publishSnapshot()
-            val result = marketClient.fetchAddons(page)
-            marketAddons = if (append) {
-                (marketAddons + result.addons).distinctBy { it.manifestUrl }
-            } else {
-                result.addons
-            }
-            marketSource = result.sourceUsed
-            marketPage = page
-            marketError = result.error
-            marketLoading = false
-            publishSnapshot()
-        }
-    }
-
-    fun installMarketplaceAddon(addon: MarketplaceAddon) {
-        serviceScope.launch {
-            installAddonsBatch(listOf(addon))
-        }
-    }
-
-    fun installMarketplaceBatch(addons: List<MarketplaceAddon>) {
-        serviceScope.launch {
-            installAddonsBatch(addons)
-        }
-    }
-
-    fun installCustomManifestUrl(rawUrl: String, label: String = "") {
-        val normalized = NuvioCloudSyncClient.ensureManifestSuffix(rawUrl)
-        val name = label.trim().ifBlank { normalized.substringAfter("://").substringBefore('/') }
-        installMarketplaceAddon(
-            MarketplaceAddon(
-                id = normalized,
-                name = name,
-                description = "Custom manifest URL",
-                manifestUrl = normalized,
-                source = "custom",
-            ),
-        )
-    }
-
-    private fun installAddonsBatch(addons: List<MarketplaceAddon>) {
-        if (addons.isEmpty()) return
-        val existing = store.loadUpstreamAddons().toMutableList()
-        val existingUrls = existing.map { NuvioCloudSyncClient.ensureManifestSuffix(it.manifestUrl) }.toMutableSet()
-        var added = 0
-        addons.forEach { m ->
-            val key = NuvioCloudSyncClient.ensureManifestSuffix(m.manifestUrl)
-            if (existingUrls.add(key)) {
-                existing.add(
-                    UpstreamAddon(
-                        id = key,
-                        name = m.name,
-                        manifestUrl = key,
-                        enabled = true,
-                    ),
-                )
-                added += 1
-            }
-        }
-        store.saveUpstreamAddons(existing)
-
-        // If signed in to Nuvio, also link these addons into the user's Nuvio account!
-        if (store.loadNuvioSession() != null) {
-            runCatching {
-                val cfg = store.loadBackendConfig()
-                val session = ensureValidSession()
-                val currentRemote = syncClient.pullAddons(cfg, session, session.profileId).toMutableList()
-                val remoteUrls = currentRemote.map { NuvioCloudSyncClient.ensureManifestSuffix(it.url) }.toMutableSet()
-                val routingActive = store.loadRoutingBackup()?.routingActive == true
-                addons.forEach { m ->
-                    val key = NuvioCloudSyncClient.ensureManifestSuffix(m.manifestUrl)
-                    if (remoteUrls.add(key)) {
-                        currentRemote.add(
-                            NuvioRemoteAddon(
-                                url = key,
-                                name = m.name,
-                                // Keep disabled in Nuvio while Boost routing is active so it routes through Boost!
-                                enabled = !routingActive,
-                                sortOrder = currentRemote.size,
-                            ),
-                        )
-                    }
-                }
-                if (routingActive) {
-                    val backup = store.loadRoutingBackup()!!
-                    val updatedBackupOriginals = backup.originalAddons.toMutableList()
-                    val bUrls = updatedBackupOriginals.map { it.url }.toMutableSet()
-                    addons.forEach { m ->
-                        val key = NuvioCloudSyncClient.ensureManifestSuffix(m.manifestUrl)
-                        if (bUrls.add(key)) {
-                            updatedBackupOriginals.add(NuvioRemoteAddon(key, m.name, true, updatedBackupOriginals.size))
-                        }
-                    }
-                    store.saveRoutingBackup(backup.copy(originalAddons = updatedBackupOriginals))
-                }
-                syncClient.pushAddons(cfg, session, currentRemote, session.profileId)
-                syncMessage = "Added $added addon(s) to Boost & linked with Nuvio"
-            }.onFailure { e ->
-                syncMessage = "Added to Boost locally (Nuvio push failed: ${e.message})"
-            }
-        } else {
-            syncMessage = "Added $added addon(s) to Boost"
-        }
-        publishSnapshot()
     }
 
     // endregion
@@ -611,6 +578,7 @@ class BoostForegroundService : Service() {
             limitMobileBytes = snap.limitBytes,
             liveMobileConns = registry.liveConnections(),
             upstreams = upstreams,
+            addonHealth = server.addonProxy.getHealthStatuses(),
             downloads = dlCopy,
             torrents = torrentEngine.listSnapshots(),
             backendConfig = store.loadBackendConfig(),
@@ -620,11 +588,6 @@ class BoostForegroundService : Service() {
             routedOriginalCount = backup?.originalAddons?.size ?: 0,
             syncBusy = syncBusy,
             syncMessage = syncMessage,
-            marketAddons = marketAddons,
-            marketSource = marketSource,
-            marketPage = marketPage,
-            marketLoading = marketLoading,
-            marketError = marketError,
         )
     }
 
@@ -657,7 +620,7 @@ class BoostForegroundService : Service() {
             limitBytes = snap.limitBytes,
             period = snap.period,
         ) ?: if (store.loadRoutingBackup()?.routingActive == true) {
-            "Routing Nuvio addons through Boost"
+            "Routing Nuvio stream addons through Boost"
         } else {
             "Proxy running on ${server.baseUrl}"
         }
@@ -679,7 +642,6 @@ class BoostForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        // Best-effort restore original Nuvio addons so Nuvio keeps working when Companion stops!
         if (store.loadRoutingBackup()?.routingActive == true && store.loadNuvioSession() != null) {
             val t = Thread { runCatching { restoreNuvioAddonsInternal() } }
             t.start()

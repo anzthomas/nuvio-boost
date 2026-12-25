@@ -53,17 +53,20 @@ interface DualNetworkProvider {
  * Standard JVM/Android OkHttp helper that binds sockets and DNS through a caller-supplied factory.
  */
 object HttpClientFactory {
+    private val sharedPool = okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES)
+
     fun buildClient(
         socketFactory: SocketFactory? = null,
         dns: Dns = Dns.SYSTEM,
-        connectTimeoutSec: Long = 15,
-        readTimeoutSec: Long = 20,
+        connectTimeoutSec: Long = 10,
+        readTimeoutSec: Long = 15,
     ): OkHttpClient = OkHttpClient.Builder().apply {
+        connectionPool(sharedPool)
         if (socketFactory != null) socketFactory(socketFactory)
         dns(dns)
         connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
         readTimeout(readTimeoutSec, TimeUnit.SECONDS)
-        writeTimeout(20, TimeUnit.SECONDS)
+        writeTimeout(15, TimeUnit.SECONDS)
         followRedirects(true)
         followSslRedirects(true)
         retryOnConnectionFailure(true)

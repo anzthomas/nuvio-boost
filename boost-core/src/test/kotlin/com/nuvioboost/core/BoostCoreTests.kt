@@ -220,10 +220,14 @@ class BoostCoreTests {
             sessionTokenProvider = { "tok123" },
         )
         val json = Json
-        val direct = json.parseToJsonElement("""{"name":"Direct","title":"1080p","url":"https://cdn.example.org/movie.mp4"}""").jsonObject
+        val direct = json.parseToJsonElement("""{"name":"Direct","title":"1080p","url":"https://cdn.example.org/movie.mp4","externalUrl":"https://cdn.example.org/movie.mp4","behaviorHints":{"notWebReady":true,"proxyHeaders":{"request":{"Referer":"https://cdn.example.org/"}}}}""").jsonObject
         val outDirect = proxy.rewriteStreamObject(direct, "Test", BoostPrefs(enabled = true), "http://127.0.0.1:8765", "tok123")
-        assertTrue(outDirect["url"]!!.jsonPrimitive.content.startsWith("http://127.0.0.1:8765/boost?token=tok123"))
+        assertTrue(outDirect["url"]!!.jsonPrimitive.content.startsWith("http://127.0.0.1:8765/boost/stream.mp4?token=tok123"))
         assertTrue(outDirect["name"]!!.jsonPrimitive.content.contains("Boost"))
+        assertNull(outDirect["externalUrl"])
+        val hints = outDirect["behaviorHints"]!!.jsonObject
+        assertEquals("false", hints["notWebReady"]!!.jsonPrimitive.content)
+        assertNull(hints["proxyHeaders"])
 
         val debrid = json.parseToJsonElement("""{"name":"RD","url":"https://download.real-debrid.com/d/abc/file.mkv"}""").jsonObject
         val outDebrid = proxy.rewriteStreamObject(debrid, "Test", BoostPrefs(enabled = true), "http://127.0.0.1:8765", "tok123")
@@ -231,7 +235,7 @@ class BoostCoreTests {
 
         val torrent = json.parseToJsonElement("""{"name":"P2P","title":"4K","infoHash":"0123456789abcdef0123456789abcdef01234567","fileIdx":1,"sources":["tracker:udp://t.test:80"]}""").jsonObject
         val outTorrent = proxy.rewriteStreamObject(torrent, "Test", BoostPrefs(enabled = true), "http://127.0.0.1:8765", "tok123")
-        assertTrue(outTorrent["url"]!!.jsonPrimitive.content.startsWith("http://127.0.0.1:8765/torrent?token=tok123"))
+        assertTrue(outTorrent["url"]!!.jsonPrimitive.content.startsWith("http://127.0.0.1:8765/torrent/video.mkv?token=tok123"))
         assertNull(outTorrent["infoHash"])
     }
 

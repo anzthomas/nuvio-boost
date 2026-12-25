@@ -12,12 +12,14 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
@@ -27,11 +29,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -47,13 +51,15 @@ import com.nuvioboost.core.policy.BoostPeriod
 import com.nuvioboost.core.policy.BoostPolicy
 import com.nuvioboost.core.policy.BoostState
 
-private val BgDark = Color(0xFF0B0E14)
-private val CardDark = Color(0xFF141923)
-private val AccentGreen = Color(0xFF4ADE80)
+private val BgDark = Color(0xFF090C12)
+private val CardDark = Color(0xFF121722)
+private val BorderSubtle = Color(0xFF1F2A3A)
+private val AccentGreen = Color(0xFF34D399)
 private val AccentBlue = Color(0xFF38BDF8)
+private val TextPrimary = Color(0xFFF8FAFC)
 private val TextMuted = Color(0xFF94A3B8)
 private val WarnAmber = Color(0xFFF59E0B)
-private val ErrorRed = Color(0xFFEF4444)
+private val ErrorRed = Color(0xFFF87171)
 
 class MainActivity : ComponentActivity() {
     private val notifPermissionLauncher = registerForActivityResult(
@@ -77,6 +83,8 @@ class MainActivity : ComponentActivity() {
                     surface = CardDark,
                     primary = AccentGreen,
                     secondary = AccentBlue,
+                    onBackground = TextPrimary,
+                    onSurface = TextPrimary,
                 ),
             ) {
                 NuvioBoostApp()
@@ -115,37 +123,29 @@ private fun NuvioBoostApp() {
     Scaffold(
         containerColor = BgDark,
         bottomBar = {
-            NavigationBar(containerColor = CardDark) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Bolt, contentDescription = "Boost") },
-                    label = { Text("Boost", fontSize = 11.sp) },
+            NavigationBar(containerColor = CardDark, tonalElevation = 0.dp) {
+                val items = listOf(
+                    Triple(0, Icons.Default.Bolt, "Boost"),
+                    Triple(1, Icons.Default.Extension, "Addons"),
+                    Triple(2, Icons.Default.Sync, "Sync"),
+                    Triple(3, Icons.Default.CloudDownload, "Downloads"),
+                    Triple(4, Icons.Default.Settings, "Settings"),
                 )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Extension, contentDescription = "Addons") },
-                    label = { Text("Addons", fontSize = 11.sp) },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Sync, contentDescription = "Sync") },
-                    label = { Text("Sync", fontSize = 11.sp) },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.CloudDownload, contentDescription = "Downloads") },
-                    label = { Text("Downloads", fontSize = 11.sp) },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 4,
-                    onClick = { selectedTab = 4 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                    label = { Text("Settings", fontSize = 11.sp) },
-                )
+                items.forEach { (idx, icon, label) ->
+                    NavigationBarItem(
+                        selected = selectedTab == idx,
+                        onClick = { selectedTab = idx },
+                        icon = { Icon(icon, contentDescription = label) },
+                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = AccentGreen,
+                            selectedTextColor = AccentGreen,
+                            indicatorColor = AccentGreen.copy(alpha = 0.14f),
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted,
+                        ),
+                    )
+                }
             }
         },
     ) { padding ->
@@ -162,6 +162,36 @@ private fun NuvioBoostApp() {
 }
 
 @Composable
+private fun BoostCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        color = CardDark,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), content = content)
+    }
+}
+
+@Composable
+private fun StatusPill(text: String, color: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 private fun DashboardTab(s: BoostUiSnapshot) {
     val ctx = LocalContext.current
     val badgeColor = when (s.boostState) {
@@ -170,37 +200,49 @@ private fun DashboardTab(s: BoostUiSnapshot) {
         BoostState.OFF -> TextMuted
         else -> WarnAmber
     }
+    val combinedBps = s.wifiBps + s.mobileBps
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Nuvio Boost", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text(
-                "Wi-Fi + mobile data bonding with live Nuvio Companion Sync",
-                fontSize = 13.sp,
-                color = TextMuted,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text("Nuvio Boost", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text("Wi-Fi + Mobile Data Engine · v0.4", fontSize = 12.sp, color = TextMuted)
+                }
+                StatusPill(s.boostState.label, badgeColor)
+            }
         }
 
+        // Hero Boost Control Card
         item {
-            Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            BoostCard {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Boost Mode", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                        Spacer(Modifier.height(4.dp))
-                        Text(s.boostState.label, color = badgeColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Combined Throughput", color = TextMuted, fontSize = 12.sp)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            BoostPolicy.formatSpeed(combinedBps),
+                            color = if (s.prefs.enabled) AccentGreen else TextPrimary,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                         if (s.routingActive) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Routing stream addons through Boost (catalog/meta kept active in Nuvio)",
+                                "● Routing stream addons via Boost (catalog/meta kept native)",
                                 color = AccentGreen,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                             )
                         }
                     }
@@ -211,79 +253,124 @@ private fun DashboardTab(s: BoostUiSnapshot) {
                         },
                     )
                 }
+
+                Spacer(Modifier.height(14.dp))
+
+                // Proportional dual-network bar
+                val wifiShare = if (combinedBps > 0L) s.wifiBps.toFloat() / combinedBps.toFloat() else 0.5f
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(BorderSubtle),
+                ) {
+                    if (combinedBps > 0L) {
+                        if (wifiShare > 0f) {
+                            Box(Modifier.weight(wifiShare.coerceAtLeast(0.02f)).fillMaxHeight().background(AccentBlue))
+                        }
+                        val cellShare = 1f - wifiShare
+                        if (cellShare > 0f) {
+                            Box(Modifier.weight(cellShare.coerceAtLeast(0.02f)).fillMaxHeight().background(AccentGreen))
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("Wi-Fi", color = TextMuted, fontSize = 11.sp)
+                        Text(BoostPolicy.formatSpeed(s.wifiBps), color = AccentBlue, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Mobile Conns", color = TextMuted, fontSize = 11.sp)
+                        Text("${s.liveMobileConns}", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Mobile Data", color = TextMuted, fontSize = 11.sp)
+                        Text(BoostPolicy.formatSpeed(s.mobileBps), color = AccentGreen, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
 
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                SpeedCard("Wi-Fi Speed", BoostPolicy.formatSpeed(s.wifiBps), AccentBlue, Modifier.weight(1f))
-                SpeedCard("Mobile Speed", BoostPolicy.formatSpeed(s.mobileBps), AccentGreen, Modifier.weight(1f))
-            }
-        }
-
+        // Data Budget Card
         item {
             val frac = if (s.limitMobileBytes > 0L) {
                 (s.usedMobileBytes.toFloat() / s.limitMobileBytes.toFloat()).coerceIn(0f, 1f)
             } else {
                 0f
             }
+            val pct = (frac * 100f).toInt()
             val periodLabel = if (s.prefs.period == BoostPeriod.MONTH) "this month" else "today"
-            Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Mobile Data Used ($periodLabel)", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { BoostForegroundService.instance?.resetMobileBudget() }) {
-                            Text("Reset")
-                        }
-                    }
-                    val limitText = if (s.limitMobileBytes > 0L) BoostPolicy.formatSize(s.limitMobileBytes) else "Unlimited"
-                    Text("${BoostPolicy.formatSize(s.usedMobileBytes)} / $limitText", color = TextMuted, fontSize = 14.sp)
-                    if (s.limitMobileBytes > 0L) {
-                        LinearProgressIndicator(
-                            progress = { frac },
-                            modifier = Modifier.fillMaxWidth().height(8.dp),
-                            color = if (frac >= 0.95f) ErrorRed else AccentGreen,
-                            trackColor = Color(0xFF1F2937),
+            val limitText = if (s.limitMobileBytes > 0L) BoostPolicy.formatSize(s.limitMobileBytes) else "Unlimited"
+
+            BoostCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("Mobile Data Cap ($periodLabel)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(
+                            "${BoostPolicy.formatSize(s.usedMobileBytes)} of $limitText" + if (s.limitMobileBytes > 0L) " ($pct%)" else "",
+                            color = TextMuted,
+                            fontSize = 12.sp,
                         )
                     }
+                    TextButton(onClick = { BoostForegroundService.instance?.resetMobileBudget() }) {
+                        Text("Reset", fontSize = 12.sp)
+                    }
+                }
+                if (s.limitMobileBytes > 0L) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                        color = if (frac >= 0.9f) ErrorRed else AccentGreen,
+                        trackColor = BorderSubtle,
+                    )
                 }
             }
         }
 
+        // Local Addon URL Card
         item {
-            Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Local Nuvio Addon URL", color = Color.White, fontWeight = FontWeight.SemiBold)
+            BoostCard {
+                Text("Local Nuvio Addon Proxy", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (s.nuvioSession != null && s.prefs.autoRouteNuvioAddons) {
+                        "Auto-sync enabled: pushed into Nuvio automatically when Boost turns ON."
+                    } else {
+                        "Paste in Nuvio → Addons → Add addon, or sign in on Sync for automatic routing."
+                    },
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(BgDark)
+                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                ) {
                     Text(
-                        if (s.nuvioSession != null && s.prefs.autoRouteNuvioAddons) {
-                            "Auto-sync is active: this URL is pushed into your Nuvio account automatically when Boost turns ON and removed when Boost turns OFF."
-                        } else {
-                            "Paste in Nuvio → Addons → Add addon (or sign in on the Sync tab for automatic switching)."
-                        },
-                        color = TextMuted,
+                        s.manifestUrl,
+                        color = AccentGreen,
+                        fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(BgDark, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            s.manifestUrl,
-                            color = AccentGreen,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = { copyText(ctx, s.manifestUrl, "Addon URL copied") }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy URL", tint = AccentGreen)
-                        }
+                    IconButton(onClick = { copyText(ctx, s.manifestUrl, "Addon URL copied") }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = AccentGreen)
+                    }
+                    IconButton(onClick = { shareText(ctx, s.manifestUrl) }) {
+                        Icon(Icons.Default.Share, contentDescription = "Share", tint = AccentBlue)
                     }
                 }
             }
@@ -297,7 +384,7 @@ private fun AddonsTab(s: BoostUiSnapshot) {
     var urlInput by remember { mutableStateOf("") }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
@@ -307,102 +394,91 @@ private fun AddonsTab(s: BoostUiSnapshot) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Addons", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text(
-                        "Add upstream Stremio/Nuvio manifest URLs or sync them from your Nuvio account.",
-                        color = TextMuted,
-                        fontSize = 12.sp,
-                    )
+                    Text("Addons", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text("${s.upstreams.size} configured · parallel fan-out + 60s cache", color = TextMuted, fontSize = 12.sp)
                 }
                 IconButton(onClick = { BoostForegroundService.instance?.testAllAddons() }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Test all addons", tint = AccentGreen)
+                    Icon(Icons.Default.Refresh, contentDescription = "Test all", tint = AccentGreen)
                 }
             }
         }
 
         s.syncMessage?.let { msg ->
             item {
-                Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    color = AccentGreen.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(msg, color = AccentGreen, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
                 }
             }
         }
 
         item {
-            Surface(color = CardDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        label = { Text("Name (optional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        label = { Text("https://.../manifest.json") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = {
-                                if (urlInput.isNotBlank()) {
-                                    BoostForegroundService.instance?.addCustomAddon(urlInput.trim(), nameInput.trim())
-                                    urlInput = ""
-                                    nameInput = ""
-                                }
-                            },
-                            enabled = !s.syncBusy && urlInput.isNotBlank(),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Add & Test Addon")
-                        }
-                        OutlinedButton(
-                            onClick = { BoostForegroundService.instance?.testAllAddons() },
-                            enabled = !s.syncBusy && s.upstreams.isNotEmpty(),
-                        ) {
-                            Text("Test All")
-                        }
-                    }
+            BoostCard {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("Name (optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text("https://.../manifest.json") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            if (urlInput.isNotBlank()) {
+                                BoostForegroundService.instance?.addCustomAddon(urlInput.trim(), nameInput.trim())
+                                urlInput = ""
+                                nameInput = ""
+                            }
+                        },
+                        enabled = !s.syncBusy && urlInput.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Add & Test") }
+                    OutlinedButton(
+                        onClick = { BoostForegroundService.instance?.testAllAddons() },
+                        enabled = !s.syncBusy && s.upstreams.isNotEmpty(),
+                    ) { Text("Test All") }
                 }
             }
         }
 
         if (s.syncBusy) {
-            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
-        }
-
-        item {
-            Text("Configured Addons (${s.upstreams.size})", color = Color.White, fontWeight = FontWeight.SemiBold)
+            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))) }
         }
 
         items(s.upstreams, key = { it.id }) { addon ->
             val health = s.addonHealth[addon.manifestUrl]
-            Surface(color = CardDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            val dotColor = when {
+                health == null -> TextMuted
+                health.ok -> AccentGreen
+                else -> ErrorRed
+            }
+            BoostCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(dotColor))
+                    Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(addon.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(addon.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(addon.manifestUrl, color = TextMuted, fontSize = 11.sp, maxLines = 1)
-                        val roleText = if (addon.resources.isEmpty()) {
-                            "Resources: unknown (routed via Boost)"
-                        } else if (addon.providesStreams) {
-                            "Stream addon · ${addon.resources.joinToString(", ")}"
-                        } else {
-                            "Kept native in Nuvio · ${addon.resources.joinToString(", ")}"
+                        val roleText = when {
+                            addon.resources.isEmpty() -> "Routed via Boost"
+                            addon.providesStreams -> "Stream · ${addon.resources.joinToString(", ")}"
+                            else -> "Native in Nuvio · ${addon.resources.joinToString(", ")}"
                         }
                         Text(roleText, color = AccentBlue, fontSize = 10.sp)
-                        if (health != null) {
-                            Text(
-                                health.message,
-                                color = if (health.ok) AccentGreen else ErrorRed,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
+                        health?.let {
+                            Text(it.message, color = if (it.ok) AccentGreen else ErrorRed, fontSize = 11.sp)
                         }
                     }
                     Switch(
@@ -434,13 +510,13 @@ private fun CompanionSyncTab(s: BoostUiSnapshot) {
     var apiKey by remember(s.backendConfig.anonKey) { mutableStateOf(s.backendConfig.anonKey) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Nuvio Companion Sync", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Companion Sync", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Text(
-                "Sign in to sync your Nuvio addons. When Boost is ON, stream addons are paused in Nuvio and routed through Boost while catalog/meta/subtitle addons stay native.",
+                "Sync with Nuvio Cloud. Stream addons pause inside Nuvio when Boost is ON and restore automatically when OFF.",
                 color = TextMuted,
                 fontSize = 12.sp,
             )
@@ -448,7 +524,11 @@ private fun CompanionSyncTab(s: BoostUiSnapshot) {
 
         s.syncMessage?.let { msg ->
             item {
-                Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    color = AccentGreen.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(msg, color = AccentGreen, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
                 }
             }
@@ -456,135 +536,123 @@ private fun CompanionSyncTab(s: BoostUiSnapshot) {
 
         if (s.nuvioSession == null) {
             item {
-                Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Sign in to Nuvio Cloud", color = Color.White, fontWeight = FontWeight.SemiBold)
+                BoostCard {
+                    Text("Sign in to Nuvio Cloud", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Email") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Password (never stored)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { BoostForegroundService.instance?.signInNuvio(email, password) },
+                        enabled = !s.syncBusy && email.isNotBlank() && password.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (s.syncBusy) "Signing in…" else "Sign in & Sync Addons")
+                    }
+                    TextButton(onClick = { showBackend = !showBackend }) {
+                        Text(if (showBackend) "Hide self-hosted backend" else "Advanced: self-hosted backend")
+                    }
+                    if (showBackend) {
                         OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it },
-                            label = { Text("Email") },
+                            value = apiBase,
+                            onValueChange = { apiBase = it },
+                            label = { Text("API base URL") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
+                        Spacer(Modifier.height(6.dp))
                         OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it },
-                            label = { Text("Password (never stored)") },
-                            visualTransformation = PasswordVisualTransformation(),
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            label = { Text("Publishable / anon key") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
-                        Button(
-                            onClick = { BoostForegroundService.instance?.signInNuvio(email, password) },
-                            enabled = !s.syncBusy && email.isNotBlank() && password.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (s.syncBusy) "Signing in…" else "Sign in & Sync Addons")
-                        }
-                        TextButton(onClick = { showBackend = !showBackend }) {
-                            Text(if (showBackend) "Hide self-hosted backend" else "Advanced: self-hosted backend")
-                        }
-                        if (showBackend) {
-                            OutlinedTextField(
-                                value = apiBase,
-                                onValueChange = { apiBase = it },
-                                label = { Text("API base URL") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            OutlinedTextField(
-                                value = apiKey,
-                                onValueChange = { apiKey = it },
-                                label = { Text("Publishable / anon key") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        BoostForegroundService.instance?.updateBackendConfig(NuvioBackendConfig(apiBase, apiKey))
-                                    },
-                                ) { Text("Save backend") }
-                                TextButton(
-                                    onClick = {
-                                        val def = NuvioBackendConfig()
-                                        apiBase = def.apiBaseUrl
-                                        apiKey = def.anonKey
-                                        BoostForegroundService.instance?.updateBackendConfig(def)
-                                    },
-                                ) { Text("Reset") }
-                            }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    BoostForegroundService.instance?.updateBackendConfig(NuvioBackendConfig(apiBase, apiKey))
+                                },
+                            ) { Text("Save backend") }
+                            TextButton(
+                                onClick = {
+                                    val def = NuvioBackendConfig()
+                                    apiBase = def.apiBaseUrl
+                                    apiKey = def.anonKey
+                                    BoostForegroundService.instance?.updateBackendConfig(def)
+                                },
+                            ) { Text("Reset") }
                         }
                     }
                 }
             }
         } else {
             item {
-                Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BoostCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(s.nuvioSession.email, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Spacer(Modifier.height(4.dp))
+                            StatusPill(
+                                if (s.routingActive) "Routing ACTIVE (${s.routedOriginalCount} synced)" else "Originals active in Nuvio",
+                                if (s.routingActive) AccentGreen else TextMuted,
+                            )
+                        }
+                        TextButton(onClick = { BoostForegroundService.instance?.signOutNuvio() }) {
+                            Text("Sign out", color = ErrorRed)
+                        }
+                    }
+
+                    if (s.nuvioProfiles.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(s.nuvioSession.email, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    if (s.routingActive) "Dynamic routing ACTIVE (${s.routedOriginalCount} synced)" else "Original addons active in Nuvio",
-                                    color = if (s.routingActive) AccentGreen else TextMuted,
-                                    fontSize = 12.sp,
+                            s.nuvioProfiles.forEach { p ->
+                                FilterChip(
+                                    selected = s.nuvioSession.profileId == p.profileIndex,
+                                    onClick = { BoostForegroundService.instance?.selectNuvioProfile(p.profileIndex) },
+                                    label = { Text(p.name) },
                                 )
-                            }
-                            TextButton(onClick = { BoostForegroundService.instance?.signOutNuvio() }) {
-                                Text("Sign out", color = ErrorRed)
-                            }
-                        }
-
-                        if (s.nuvioProfiles.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                s.nuvioProfiles.forEach { p ->
-                                    FilterChip(
-                                        selected = s.nuvioSession.profileId == p.profileIndex,
-                                        onClick = { BoostForegroundService.instance?.selectNuvioProfile(p.profileIndex) },
-                                        label = { Text(p.name) },
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
-                                onClick = { BoostForegroundService.instance?.syncAndRouteAddons() },
-                                enabled = !s.syncBusy,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Route via Boost", fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { BoostForegroundService.instance?.restoreNuvioAddons() },
-                                enabled = !s.syncBusy && s.routingActive,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Restore Originals", fontSize = 12.sp)
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { BoostForegroundService.instance?.syncAndRouteAddons() },
+                            enabled = !s.syncBusy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Route via Boost", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { BoostForegroundService.instance?.restoreNuvioAddons() },
+                            enabled = !s.syncBusy && s.routingActive,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Restore Originals", fontSize = 12.sp) }
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SpeedCard(title: String, speed: String, color: Color, modifier: Modifier) {
-    Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = modifier) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, color = TextMuted, fontSize = 12.sp)
-            Spacer(Modifier.height(4.dp))
-            Text(speed, color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -594,83 +662,81 @@ private fun DownloadsTab(s: BoostUiSnapshot) {
     var input by remember { mutableStateOf("") }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Boosted Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("Paste any HTTP link, HLS `.m3u8` URL, or `magnet:` URI.", color = TextMuted, fontSize = 13.sp)
+            Text("Downloads", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text("HTTP, HLS `.m3u8`, DASH `.mpd`, or `magnet:` URI", color = TextMuted, fontSize = 12.sp)
         }
 
         item {
-            Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        label = { Text("https://... or magnet:?xt=...") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    Button(
-                        onClick = {
-                            val clean = input.trim()
-                            if (clean.isNotBlank()) {
-                                BoostForegroundService.instance?.enqueueDownload(clean)
-                                input = ""
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Start Boosted Download")
-                    }
-                }
+            BoostCard {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    label = { Text("https://... or magnet:?xt=...") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        val clean = input.trim()
+                        if (clean.isNotBlank()) {
+                            BoostForegroundService.instance?.enqueueDownload(clean)
+                            input = ""
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Start Boosted Download") }
             }
         }
 
         items(s.downloads, key = { it.id }) { item ->
-            Surface(color = CardDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(
-                        "${item.kind.uppercase()} · ${item.state} · Wi-Fi ${BoostPolicy.formatSize(item.wifiBytes)} · Mobile ${BoostPolicy.formatSize(item.mobileBytes)}",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                    )
-                    LinearProgressIndicator(
-                        progress = { item.progress.toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(6.dp),
-                        color = AccentGreen,
-                        trackColor = Color(0xFF1F2937),
-                    )
-                    item.message?.let { msg ->
-                        Text(msg, color = WarnAmber, fontSize = 11.sp)
-                    }
+            BoostCard {
+                Text(item.title, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${item.kind.uppercase()} · ${item.state} · Wi-Fi ${BoostPolicy.formatSize(item.wifiBytes)} · Mobile ${BoostPolicy.formatSize(item.mobileBytes)}",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { item.progress.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    color = AccentGreen,
+                    trackColor = BorderSubtle,
+                )
+                item.message?.let { msg ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(msg, color = WarnAmber, fontSize = 11.sp)
                 }
             }
         }
 
         items(s.torrents, key = { it.infoHashHex }) { t ->
-            Surface(color = CardDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(t.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(
-                        "P2P · ${t.state} · Wi-Fi peers: ${t.wifiPeers} · Mobile peers: ${t.mobilePeers} · Web seeds: ${t.webSeeds}",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                    )
-                    Text(
-                        "Wi-Fi ${BoostPolicy.formatSize(t.wifiBytes)} · Mobile ${BoostPolicy.formatSize(t.mobileBytes)}",
-                        color = AccentGreen,
-                        fontSize = 11.sp,
-                    )
-                    LinearProgressIndicator(
-                        progress = { t.progress.toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(6.dp),
-                        color = AccentGreen,
-                        trackColor = Color(0xFF1F2937),
-                    )
-                }
+            BoostCard {
+                Text(t.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "P2P · ${t.state} · Wi-Fi peers: ${t.wifiPeers} · Mobile peers: ${t.mobilePeers} · Web seeds: ${t.webSeeds}",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+                Text(
+                    "Wi-Fi ${BoostPolicy.formatSize(t.wifiBytes)} · Mobile ${BoostPolicy.formatSize(t.mobileBytes)}",
+                    color = AccentGreen,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { t.progress.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    color = AccentGreen,
+                    trackColor = BorderSubtle,
+                )
             }
         }
     }
@@ -682,90 +748,90 @@ private fun SettingsTab(s: BoostUiSnapshot) {
     var limitInput by remember(prefs.limitMb) { mutableStateOf(prefs.limitMb.toString()) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text("Boost Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+        item { Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary) }
 
         item {
-            Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Mobile Data Limit (MB, 0 = unlimited)", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = limitInput,
-                            onValueChange = { limitInput = it.filter(Char::isDigit) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                        Button(
-                            onClick = {
-                                val mb = limitInput.toIntOrNull() ?: prefs.limitMb
-                                BoostForegroundService.instance?.updatePrefs(prefs.copy(limitMb = mb))
-                            },
-                        ) { Text("Save") }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = prefs.period == BoostPeriod.DAY,
-                            onClick = { BoostForegroundService.instance?.updatePrefs(prefs.copy(period = BoostPeriod.DAY)) },
-                            label = { Text("Daily") },
-                        )
-                        FilterChip(
-                            selected = prefs.period == BoostPeriod.MONTH,
-                            onClick = { BoostForegroundService.instance?.updatePrefs(prefs.copy(period = BoostPeriod.MONTH)) },
-                            label = { Text("Monthly") },
-                        )
-                    }
+            BoostCard {
+                Text("Mobile Data Limit (MB, 0 = unlimited)", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = limitInput,
+                        onValueChange = { limitInput = it.filter(Char::isDigit) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    Button(
+                        onClick = {
+                            val mb = limitInput.toIntOrNull() ?: prefs.limitMb
+                            BoostForegroundService.instance?.updatePrefs(prefs.copy(limitMb = mb))
+                        },
+                    ) { Text("Save") }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = prefs.period == BoostPeriod.DAY,
+                        onClick = { BoostForegroundService.instance?.updatePrefs(prefs.copy(period = BoostPeriod.DAY)) },
+                        label = { Text("Daily") },
+                    )
+                    FilterChip(
+                        selected = prefs.period == BoostPeriod.MONTH,
+                        onClick = { BoostForegroundService.instance?.updatePrefs(prefs.copy(period = BoostPeriod.MONTH)) },
+                        label = { Text("Monthly") },
+                    )
                 }
             }
         }
 
         item {
-            Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ToggleRow(
-                        "Auto-route Nuvio addons",
-                        "Disable stream addons in Nuvio when Boost is ON (keeping catalogs/meta active) and restore when OFF",
-                        prefs.autoRouteNuvioAddons,
-                    ) {
-                        BoostForegroundService.instance?.updatePrefs(prefs.copy(autoRouteNuvioAddons = it))
-                    }
-                    ToggleRow("Charging only", "Pause mobile Boost while on battery", prefs.chargingOnly) {
-                        BoostForegroundService.instance?.updatePrefs(prefs.copy(chargingOnly = it))
-                    }
-                    ToggleRow("Pause on VPN", "Stop mobile sockets when VPN is active (60s grace)", prefs.respectVpn) {
-                        BoostForegroundService.instance?.updatePrefs(prefs.copy(respectVpn = it))
-                    }
-                    ToggleRow(
-                        "Boost authenticated / debrid links",
-                        "Warning: using two IPs on debrid or signed links can cause HTTP 403 or account bans",
-                        prefs.allowAuthenticatedOrDebrid,
-                    ) {
-                        BoostForegroundService.instance?.updatePrefs(prefs.copy(allowAuthenticatedOrDebrid = it))
-                    }
+            BoostCard {
+                ToggleRow(
+                    "Auto-route Nuvio addons",
+                    "Pause stream addons in Nuvio when Boost is ON (keeping catalogs/meta active) and restore when OFF",
+                    prefs.autoRouteNuvioAddons,
+                ) {
+                    BoostForegroundService.instance?.updatePrefs(prefs.copy(autoRouteNuvioAddons = it))
+                }
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow("Charging only", "Pause mobile Boost while on battery", prefs.chargingOnly) {
+                    BoostForegroundService.instance?.updatePrefs(prefs.copy(chargingOnly = it))
+                }
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow("Pause on VPN", "Stop mobile sockets when VPN is active (60s grace)", prefs.respectVpn) {
+                    BoostForegroundService.instance?.updatePrefs(prefs.copy(respectVpn = it))
+                }
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow(
+                    "Boost authenticated / debrid links",
+                    "Warning: dual IPs on debrid or signed links can cause HTTP 403 or account bans",
+                    prefs.allowAuthenticatedOrDebrid,
+                ) {
+                    BoostForegroundService.instance?.updatePrefs(prefs.copy(allowAuthenticatedOrDebrid = it))
                 }
             }
         }
 
         item {
-            Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Parallel HTTP Parts: ${prefs.httpParts}", color = Color.White)
-                    Slider(
-                        value = prefs.httpParts.toFloat(),
-                        onValueChange = { BoostForegroundService.instance?.updatePrefs(prefs.copy(httpParts = it.toInt())) },
-                        valueRange = 2f..16f,
-                        steps = 13,
-                    )
-                    Text("Extra Mobile Torrent Peers: ${prefs.torrentMobileSlots}", color = Color.White)
-                    Slider(
-                        value = prefs.torrentMobileSlots.toFloat(),
-                        onValueChange = { BoostForegroundService.instance?.updatePrefs(prefs.copy(torrentMobileSlots = it.toInt())) },
-                        valueRange = 1f..8f,
-                        steps = 6,
-                    )
-                }
+            BoostCard {
+                Text("Parallel HTTP Parts: ${prefs.httpParts}", color = TextPrimary, fontWeight = FontWeight.Medium)
+                Slider(
+                    value = prefs.httpParts.toFloat(),
+                    onValueChange = { BoostForegroundService.instance?.updatePrefs(prefs.copy(httpParts = it.toInt())) },
+                    valueRange = 2f..16f,
+                    steps = 13,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text("Extra Mobile Torrent Peers: ${prefs.torrentMobileSlots}", color = TextPrimary, fontWeight = FontWeight.Medium)
+                Slider(
+                    value = prefs.torrentMobileSlots.toFloat(),
+                    onValueChange = { BoostForegroundService.instance?.updatePrefs(prefs.copy(torrentMobileSlots = it.toInt())) },
+                    valueRange = 1f..8f,
+                    steps = 6,
+                )
             }
         }
     }
@@ -779,7 +845,7 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChang
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Medium)
+            Text(title, color = TextPrimary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Text(subtitle, color = TextMuted, fontSize = 11.sp)
         }
         Switch(checked = checked, onCheckedChange = onChange)
@@ -790,4 +856,12 @@ private fun copyText(context: Context, text: String, toast: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText("Nuvio Boost", text))
     Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
+}
+
+private fun shareText(context: Context, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, "Share Nuvio Boost URL"))
 }

@@ -56,7 +56,10 @@ class LocalBoostServer(
 ) : Closeable {
     private val json = Json { ignoreUnknownKeys = true }
     val token: String = sessionToken ?: randomToken()
-    private val serverSocket = ServerSocket(requestedPort, 64, InetAddress.getByName("127.0.0.1"))
+    private val serverSocket = ServerSocket().apply {
+        reuseAddress = true
+        bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), requestedPort), 64)
+    }
     val port: Int = serverSocket.localPort
     val baseUrl: String get() = "http://127.0.0.1:$port"
     val manifestUrl: String get() = "$baseUrl/manifest.json"
@@ -133,15 +136,15 @@ class LocalBoostServer(
             path.startsWith("/meta/") && path.endsWith(".json") -> handleAddonRoute(out, "meta", path)
             path == "/api/status" -> sendText(out, 200, "OK", "application/json", buildStatusJson())
             path == "/api/wrap" -> handleWrap(out, query)
-            path == "/boost" -> {
+            path == "/boost" || path.startsWith("/boost/") -> {
                 if (!checkToken(query)) return sendText(out, 403, "Forbidden", "text/plain", "Invalid token")
                 handleBoostStream(socket, out, method, reqHeaders, query)
             }
-            path == "/hls-seg" -> {
+            path == "/hls-seg" || path.startsWith("/hls-seg/") -> {
                 if (!checkToken(query)) return sendText(out, 403, "Forbidden", "text/plain", "Invalid token")
                 handleHlsSegment(out, query)
             }
-            path == "/torrent" -> {
+            path == "/torrent" || path.startsWith("/torrent/") -> {
                 if (!checkToken(query)) return sendText(out, 403, "Forbidden", "text/plain", "Invalid token")
                 handleTorrentStream(socket, out, method, reqHeaders, query)
             }
@@ -496,6 +499,7 @@ class LocalBoostServer(
     override fun close() {
         running.set(false)
         runCatching { serverSocket.close() }
+        addonProxy.close()
         streamProxy.close()
         hlsCache.close()
         executor.shutdownNow()

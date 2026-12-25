@@ -13,17 +13,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,22 +36,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.nuvioboost.app.service.BoostForegroundService
 import com.nuvioboost.app.service.BoostUiSnapshot
-import com.nuvioboost.core.addon.UpstreamAddon
+import com.nuvioboost.core.companion.NuvioBackendConfig
 import com.nuvioboost.core.policy.BoostPeriod
 import com.nuvioboost.core.policy.BoostPolicy
 import com.nuvioboost.core.policy.BoostState
-import java.util.UUID
 
 private val BgDark = Color(0xFF0B0E14)
 private val CardDark = Color(0xFF141923)
 private val AccentGreen = Color(0xFF4ADE80)
 private val AccentBlue = Color(0xFF38BDF8)
 private val TextMuted = Color(0xFF94A3B8)
+private val WarnAmber = Color(0xFFF59E0B)
 
 class MainActivity : ComponentActivity() {
     private val notifPermissionLauncher = registerForActivityResult(
@@ -114,25 +119,31 @@ private fun NuvioBoostApp() {
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Bolt, contentDescription = "Boost") },
-                    label = { Text("Boost") },
+                    label = { Text("Boost", fontSize = 11.sp) },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Extension, contentDescription = "Addons") },
-                    label = { Text("Addons") },
+                    icon = { Icon(Icons.Default.Storefront, contentDescription = "Market") },
+                    label = { Text("Market", fontSize = 11.sp) },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.CloudDownload, contentDescription = "Downloads") },
-                    label = { Text("Downloads") },
+                    icon = { Icon(Icons.Default.Sync, contentDescription = "Sync") },
+                    label = { Text("Sync", fontSize = 11.sp) },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.CloudDownload, contentDescription = "Downloads") },
+                    label = { Text("Downloads", fontSize = 11.sp) },
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                    label = { Text("Settings") },
+                    label = { Text("Settings", fontSize = 11.sp) },
                 )
             }
         },
@@ -140,9 +151,10 @@ private fun NuvioBoostApp() {
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when (selectedTab) {
                 0 -> DashboardTab(snapshot)
-                1 -> AddonsTab(snapshot)
-                2 -> DownloadsTab(snapshot)
-                3 -> SettingsTab(snapshot)
+                1 -> MarketplaceTab(snapshot)
+                2 -> CompanionSyncTab(snapshot)
+                3 -> DownloadsTab(snapshot)
+                4 -> SettingsTab(snapshot)
             }
         }
     }
@@ -155,7 +167,7 @@ private fun DashboardTab(s: BoostUiSnapshot) {
         BoostState.BOOSTING -> AccentGreen
         BoostState.WAITING, BoostState.IDLE -> AccentBlue
         BoostState.OFF -> TextMuted
-        else -> Color(0xFFF59E0B)
+        else -> WarnAmber
     }
 
     LazyColumn(
@@ -165,7 +177,7 @@ private fun DashboardTab(s: BoostUiSnapshot) {
         item {
             Text("Nuvio Boost", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text(
-                "Wi-Fi + mobile data bonding for HTTP, HLS, DASH & Torrents",
+                "Wi-Fi + mobile data bonding with live Nuvio Companion Sync",
                 fontSize = 13.sp,
                 color = TextMuted,
             )
@@ -182,6 +194,14 @@ private fun DashboardTab(s: BoostUiSnapshot) {
                         Text("Boost Mode", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         Spacer(Modifier.height(4.dp))
                         Text(s.boostState.label, color = badgeColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        if (s.routingActive) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Routing ${s.routedOriginalCount} Nuvio addon(s) through Boost",
+                                color = AccentGreen,
+                                fontSize = 12.sp,
+                            )
+                        }
                     }
                     Switch(
                         checked = s.prefs.enabled,
@@ -220,11 +240,7 @@ private fun DashboardTab(s: BoostUiSnapshot) {
                         }
                     }
                     val limitText = if (s.limitMobileBytes > 0L) BoostPolicy.formatSize(s.limitMobileBytes) else "Unlimited"
-                    Text(
-                        "${BoostPolicy.formatSize(s.usedMobileBytes)} / $limitText",
-                        color = TextMuted,
-                        fontSize = 14.sp,
-                    )
+                    Text("${BoostPolicy.formatSize(s.usedMobileBytes)} / $limitText", color = TextMuted, fontSize = 14.sp)
                     if (s.limitMobileBytes > 0L) {
                         LinearProgressIndicator(
                             progress = { frac },
@@ -242,7 +258,11 @@ private fun DashboardTab(s: BoostUiSnapshot) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Local Nuvio Addon URL", color = Color.White, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Paste this in Nuvio → Addons → Add addon. All HTTP, HLS, DASH, and Torrent/Magnet streams from your wrapped addons will automatically use Boost Mode.",
+                        if (s.nuvioSession != null && s.prefs.autoRouteNuvioAddons) {
+                            "Auto-sync is active: this URL is pushed into your Nuvio account automatically when Boost turns ON and removed when Boost turns OFF."
+                        } else {
+                            "Paste in Nuvio → Addons → Add addon (or sign in on the Sync tab for automatic switching)."
+                        },
                         color = TextMuted,
                         fontSize = 12.sp,
                     )
@@ -271,72 +291,311 @@ private fun DashboardTab(s: BoostUiSnapshot) {
 }
 
 @Composable
-private fun SpeedCard(title: String, speed: String, color: Color, modifier: Modifier) {
-    Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = modifier) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, color = TextMuted, fontSize = 12.sp)
-            Spacer(Modifier.height(4.dp))
-            Text(speed, color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+private fun MarketplaceTab(s: BoostUiSnapshot) {
+    var search by remember { mutableStateOf("") }
+    var selectedType by remember { mutableStateOf("") }
+    var customUrl by remember { mutableStateOf("") }
+
+    val installedUrls = remember(s.upstreams) { s.upstreams.map { it.manifestUrl.lowercase() }.toSet() }
+    val filtered = remember(s.marketAddons, search, selectedType) {
+        val q = search.trim().lowercase()
+        val rf = selectedType.lowercase()
+        s.marketAddons.filter { a ->
+            val okQ = q.isEmpty() || a.name.lowercase().contains(q) || a.description.lowercase().contains(q)
+            val okT = rf.isEmpty() || a.resources.any { it.equals(rf, ignoreCase = true) }
+            okQ && okT
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Marketplace", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        if (s.marketSource.isNotBlank()) "Source: ${s.marketSource}" else "Loading stremio-addons.net…",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                IconButton(onClick = { BoostForegroundService.instance?.loadMarketplace(page = 1, append = false) }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = AccentGreen)
+                }
+            }
+        }
+
+        item {
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                label = { Text("Search marketplace addons") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("" to "All", "stream" to "Stream", "catalog" to "Catalogue", "meta" to "Metadata", "subtitles" to "Subtitles").forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedType == key,
+                        onClick = { selectedType = key },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(color = CardDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = customUrl,
+                        onValueChange = { customUrl = it },
+                        label = { Text("Install by manifest URL") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    Button(
+                        onClick = {
+                            if (customUrl.isNotBlank()) {
+                                BoostForegroundService.instance?.installCustomManifestUrl(customUrl.trim())
+                                customUrl = ""
+                            }
+                        },
+                    ) {
+                        Text("Add")
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${filtered.size} addon(s) shown", color = TextMuted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { BoostForegroundService.instance?.installMarketplaceBatch(filtered) },
+                        enabled = filtered.isNotEmpty(),
+                    ) {
+                        Text("Add all shown", fontSize = 12.sp)
+                    }
+                    TextButton(
+                        onClick = { BoostForegroundService.instance?.loadMarketplace(page = s.marketPage + 1, append = true) },
+                    ) {
+                        Text("Load more", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        if (s.marketLoading) {
+            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        }
+
+        s.marketError?.let { err ->
+            item { Text(err, color = WarnAmber, fontSize = 12.sp) }
+        }
+
+        items(filtered, key = { it.manifestUrl }) { addon ->
+            val isInstalled = addon.manifestUrl.lowercase() in installedUrls
+            Surface(color = CardDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(addon.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        if (addon.description.isNotBlank()) {
+                            Text(addon.description, color = TextMuted, fontSize = 11.sp, maxLines = 2)
+                        }
+                        if (addon.resources.isNotEmpty()) {
+                            Text(addon.resources.joinToString(" · "), color = AccentBlue, fontSize = 10.sp)
+                        }
+                    }
+                    Button(
+                        onClick = { BoostForegroundService.instance?.installMarketplaceAddon(addon) },
+                        enabled = !isInstalled,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(if (isInstalled) "Added" else "Install", fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun AddonsTab(s: BoostUiSnapshot) {
-    var nameInput by remember { mutableStateOf("") }
-    var urlInput by remember { mutableStateOf("") }
+private fun CompanionSyncTab(s: BoostUiSnapshot) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showBackend by remember { mutableStateOf(false) }
+    var apiBase by remember(s.backendConfig.apiBaseUrl) { mutableStateOf(s.backendConfig.apiBaseUrl) }
+    var apiKey by remember(s.backendConfig.anonKey) { mutableStateOf(s.backendConfig.anonKey) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Upstream Stremio Addons", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Nuvio Companion Sync", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text(
-                "Add your existing addon manifest URLs here. Nuvio Boost rewrites their streams to run over Wi-Fi + mobile data.",
+                "Sign in to pull all your Nuvio addons, dynamically disable originals when Boost is ON, and restore them automatically when Boost turns OFF.",
                 color = TextMuted,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
             )
         }
 
-        item {
-            Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        label = { Text("Label (optional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        label = { Text("https://.../manifest.json") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    Button(
-                        onClick = {
-                            val clean = urlInput.trim()
-                            if (clean.isNotBlank()) {
-                                val addon = UpstreamAddon(
-                                    id = UUID.randomUUID().toString(),
-                                    name = nameInput.trim().ifBlank { clean.substringAfter("://").substringBefore('/') },
-                                    manifestUrl = clean,
-                                    enabled = true,
-                                )
-                                BoostForegroundService.instance?.updateUpstreams(s.upstreams + addon)
-                                nameInput = ""
-                                urlInput = ""
+        s.syncMessage?.let { msg ->
+            item {
+                Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(msg, color = AccentGreen, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+        }
+
+        if (s.nuvioSession == null) {
+            item {
+                Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Sign in to Nuvio Cloud", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it },
+                            label = { Text("Email") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("Password (never stored)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        Button(
+                            onClick = { BoostForegroundService.instance?.signInNuvio(email, password) },
+                            enabled = !s.syncBusy && email.isNotBlank() && password.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (s.syncBusy) "Signing in…" else "Sign in & Sync Addons")
+                        }
+                        TextButton(onClick = { showBackend = !showBackend }) {
+                            Text(if (showBackend) "Hide self-hosted backend" else "Advanced: self-hosted backend")
+                        }
+                        if (showBackend) {
+                            OutlinedTextField(
+                                value = apiBase,
+                                onValueChange = { apiBase = it },
+                                label = { Text("API base URL") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = apiKey,
+                                onValueChange = { apiKey = it },
+                                label = { Text("Publishable / anon key") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        BoostForegroundService.instance?.updateBackendConfig(NuvioBackendConfig(apiBase, apiKey))
+                                    },
+                                ) { Text("Save backend") }
+                                TextButton(
+                                    onClick = {
+                                        val def = NuvioBackendConfig()
+                                        apiBase = def.apiBaseUrl
+                                        apiKey = def.anonKey
+                                        BoostForegroundService.instance?.updateBackendConfig(def)
+                                    },
+                                ) { Text("Reset") }
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Add Upstream Addon")
+                        }
                     }
                 }
             }
+        } else {
+            item {
+                Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(s.nuvioSession.email, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (s.routingActive) "Dynamic routing ACTIVE (${s.routedOriginalCount} paused in Nuvio)" else "Original addons active in Nuvio",
+                                    color = if (s.routingActive) AccentGreen else TextMuted,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            TextButton(onClick = { BoostForegroundService.instance?.signOutNuvio() }) {
+                                Text("Sign out", color = Color(0xFFEF4444))
+                            }
+                        }
+
+                        if (s.nuvioProfiles.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                s.nuvioProfiles.forEach { p ->
+                                    FilterChip(
+                                        selected = s.nuvioSession.profileId == p.profileIndex,
+                                        onClick = { BoostForegroundService.instance?.selectNuvioProfile(p.profileIndex) },
+                                        label = { Text(p.name) },
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { BoostForegroundService.instance?.syncAndRouteAddons() },
+                                enabled = !s.syncBusy,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Route via Boost", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { BoostForegroundService.instance?.restoreNuvioAddons() },
+                                enabled = !s.syncBusy && s.routingActive,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Restore Originals", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Wrapped Upstream Addons (${s.upstreams.size})", color = Color.White, fontWeight = FontWeight.SemiBold)
         }
 
         items(s.upstreams, key = { it.id }) { addon ->
@@ -365,6 +624,17 @@ private fun AddonsTab(s: BoostUiSnapshot) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SpeedCard(title: String, speed: String, color: Color, modifier: Modifier) {
+    Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = modifier) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(title, color = TextMuted, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(speed, color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -424,7 +694,7 @@ private fun DownloadsTab(s: BoostUiSnapshot) {
                         trackColor = Color(0xFF1F2937),
                     )
                     item.message?.let { msg ->
-                        Text(msg, color = Color(0xFFF59E0B), fontSize = 11.sp)
+                        Text(msg, color = WarnAmber, fontSize = 11.sp)
                     }
                 }
             }
@@ -465,9 +735,7 @@ private fun SettingsTab(s: BoostUiSnapshot) {
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Text("Boost Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-        }
+        item { Text("Boost Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White) }
 
         item {
             Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -485,9 +753,7 @@ private fun SettingsTab(s: BoostUiSnapshot) {
                                 val mb = limitInput.toIntOrNull() ?: prefs.limitMb
                                 BoostForegroundService.instance?.updatePrefs(prefs.copy(limitMb = mb))
                             },
-                        ) {
-                            Text("Save")
-                        }
+                        ) { Text("Save") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
@@ -508,6 +774,13 @@ private fun SettingsTab(s: BoostUiSnapshot) {
         item {
             Surface(color = CardDark, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ToggleRow(
+                        "Auto-route Nuvio addons",
+                        "Disable Nuvio addons when Boost is ON and route through Companion; restore when OFF",
+                        prefs.autoRouteNuvioAddons,
+                    ) {
+                        BoostForegroundService.instance?.updatePrefs(prefs.copy(autoRouteNuvioAddons = it))
+                    }
                     ToggleRow("Charging only", "Pause mobile Boost while on battery", prefs.chargingOnly) {
                         BoostForegroundService.instance?.updatePrefs(prefs.copy(chargingOnly = it))
                     }
@@ -531,18 +804,14 @@ private fun SettingsTab(s: BoostUiSnapshot) {
                     Text("Parallel HTTP Parts: ${prefs.httpParts}", color = Color.White)
                     Slider(
                         value = prefs.httpParts.toFloat(),
-                        onValueChange = {
-                            BoostForegroundService.instance?.updatePrefs(prefs.copy(httpParts = it.toInt()))
-                        },
+                        onValueChange = { BoostForegroundService.instance?.updatePrefs(prefs.copy(httpParts = it.toInt())) },
                         valueRange = 2f..16f,
                         steps = 13,
                     )
                     Text("Extra Mobile Torrent Peers: ${prefs.torrentMobileSlots}", color = Color.White)
                     Slider(
                         value = prefs.torrentMobileSlots.toFloat(),
-                        onValueChange = {
-                            BoostForegroundService.instance?.updatePrefs(prefs.copy(torrentMobileSlots = it.toInt()))
-                        },
+                        onValueChange = { BoostForegroundService.instance?.updatePrefs(prefs.copy(torrentMobileSlots = it.toInt())) },
                         valueRange = 1f..8f,
                         steps = 6,
                     )

@@ -2,13 +2,16 @@ package com.nuvioboost.app.data
 
 import android.content.Context
 import com.nuvioboost.core.addon.UpstreamAddon
+import com.nuvioboost.core.companion.AddonRoutingBackup
+import com.nuvioboost.core.companion.NuvioBackendConfig
+import com.nuvioboost.core.companion.NuvioSession
 import com.nuvioboost.core.policy.BoostPrefs
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 class BoostStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("nuvio_boost_prefs", Context.MODE_PRIVATE)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun loadBoostPrefs(): BoostPrefs {
         val raw = prefs.getString(KEY_BOOST_PREFS, null) ?: return BoostPrefs()
@@ -28,8 +31,46 @@ class BoostStore(context: Context) {
         prefs.edit().putString(KEY_ADDONS, json.encodeToString(list)).apply()
     }
 
+    fun loadBackendConfig(): NuvioBackendConfig {
+        val raw = prefs.getString(KEY_BACKEND_CONFIG, null) ?: return NuvioBackendConfig()
+        return runCatching { json.decodeFromString<NuvioBackendConfig>(raw) }.getOrElse { NuvioBackendConfig() }
+    }
+
+    fun saveBackendConfig(config: NuvioBackendConfig) {
+        prefs.edit().putString(KEY_BACKEND_CONFIG, json.encodeToString(config)).apply()
+    }
+
+    fun loadNuvioSession(): NuvioSession? {
+        val raw = prefs.getString(KEY_NUVIO_SESSION, null) ?: return null
+        return runCatching { json.decodeFromString<NuvioSession>(raw) }.getOrNull()
+    }
+
+    fun saveNuvioSession(session: NuvioSession?) {
+        if (session == null) {
+            prefs.edit().remove(KEY_NUVIO_SESSION).apply()
+        } else {
+            prefs.edit().putString(KEY_NUVIO_SESSION, json.encodeToString(session)).apply()
+        }
+    }
+
+    fun loadRoutingBackup(): AddonRoutingBackup? {
+        val raw = prefs.getString(KEY_ROUTING_BACKUP, null) ?: return null
+        return runCatching { json.decodeFromString<AddonRoutingBackup>(raw) }.getOrNull()
+    }
+
+    fun saveRoutingBackup(backup: AddonRoutingBackup?) {
+        if (backup == null) {
+            prefs.edit().remove(KEY_ROUTING_BACKUP).apply()
+        } else {
+            prefs.edit().putString(KEY_ROUTING_BACKUP, json.encodeToString(backup)).apply()
+        }
+    }
+
     companion object {
         private const val KEY_BOOST_PREFS = "boost_prefs_v1"
         private const val KEY_ADDONS = "upstream_addons_v1"
+        private const val KEY_BACKEND_CONFIG = "nuvio_backend_config_v1"
+        private const val KEY_NUVIO_SESSION = "nuvio_session_v1"
+        private const val KEY_ROUTING_BACKUP = "nuvio_routing_backup_v1"
     }
 }

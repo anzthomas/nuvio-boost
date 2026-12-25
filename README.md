@@ -26,7 +26,7 @@ Adapted from the Boost Mode design, lease-based data budget, SOCKS5 relay isolat
 
 ## Download & Install
 
-Grab the latest debug APK from [GitHub Releases](https://github.com/anzthomas/nuvio-boost/releases) (`NuvioBoost-v0.4.0-debug.apk` — built automatically by GitHub Actions on every push to `main`).
+Grab the latest debug APK from [GitHub Releases](https://github.com/anzthomas/nuvio-boost/releases) (`NuvioBoost-v0.5.0-debug.apk` — built automatically by GitHub Actions on every push to `main`).
 
 ## Setup in Nuvio
 

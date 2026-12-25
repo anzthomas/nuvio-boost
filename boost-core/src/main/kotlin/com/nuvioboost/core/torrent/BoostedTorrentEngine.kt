@@ -154,7 +154,28 @@ class BoostedTorrentEngine(
     fun listSnapshots(): List<TorrentStatusSnapshot> = sessions.values.map { it.snapshot() }
 
     fun remove(infoHashHex: String) {
-        sessions.remove(infoHashHex.lowercase())?.close()
+        val key = infoHashHex.lowercase()
+        sessions.remove(key)?.close()
+        runCatching { File(downloadDir, key).deleteRecursively() }
+    }
+
+    /** Total disk bytes currently occupied by cached torrent files. */
+    fun cacheSizeBytes(): Long = runCatching {
+        if (!downloadDir.exists()) return 0L
+        downloadDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
+
+    /** Closes all active torrent sessions and deletes every cached torrent file from disk. */
+    fun clearCache(): Long {
+        val freed = cacheSizeBytes()
+        sessions.values.forEach { runCatching { it.close() } }
+        sessions.clear()
+        runCatching {
+            if (downloadDir.exists()) {
+                downloadDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+        }
+        return freed
     }
 
     private fun addOrGet(

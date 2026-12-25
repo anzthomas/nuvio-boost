@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.nuvioboost.app.R
 import com.nuvioboost.app.data.BoostStore
 import com.nuvioboost.app.network.AndroidBoostController
 import com.nuvioboost.app.ui.MainActivity
@@ -74,6 +75,7 @@ data class BoostUiSnapshot(
     val addonHealth: Map<String, AddonHealthStatus> = emptyMap(),
     val downloads: List<DownloadTaskItem> = emptyList(),
     val torrents: List<TorrentStatusSnapshot> = emptyList(),
+    val torrentCacheBytes: Long = 0L,
     val backendConfig: NuvioBackendConfig = NuvioBackendConfig(),
     val nuvioSession: NuvioSession? = null,
     val nuvioProfiles: List<NuvioProfileInfo> = emptyList(),
@@ -257,6 +259,21 @@ class BoostForegroundService : Service() {
         controller.resetBudget()
         publishSnapshot()
         updateNotification(force = true)
+    }
+
+    fun clearTorrentCache() {
+        serviceScope.launch {
+            val freed = torrentEngine.clearCache()
+            syncMessage = "Cleared torrent cache (${BoostPolicy.formatSize(freed)} freed)"
+            publishSnapshot()
+        }
+    }
+
+    fun removeTorrent(infoHashHex: String) {
+        serviceScope.launch {
+            torrentEngine.remove(infoHashHex)
+            publishSnapshot()
+        }
     }
 
     // region Addon Management & Probing
@@ -607,6 +624,7 @@ class BoostForegroundService : Service() {
             addonHealth = server.addonProxy.getHealthStatuses(),
             downloads = dlCopy,
             torrents = torrentEngine.listSnapshots(),
+            torrentCacheBytes = torrentEngine.cacheSizeBytes(),
             backendConfig = cachedBackend,
             nuvioSession = cachedSession,
             nuvioProfiles = nuvioProfiles,
@@ -667,7 +685,7 @@ class BoostForegroundService : Service() {
             .setContentText(line1)
             .setSubText(usageLine)
             .setStyle(NotificationCompat.BigTextStyle().bigText("$line1\n$usageLine"))
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_boost)
             .setColor(0xFF4ADE80.toInt())
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setOnlyAlertOnce(true)
@@ -702,6 +720,9 @@ class BoostForegroundService : Service() {
         instance = null
         serviceScope.cancel()
         runCatching { server.close() }
+        if (cachedPrefs.autoCleanTorrentCache) {
+            runCatching { torrentEngine.clearCache() }
+        }
         runCatching { torrentEngine.close() }
         runCatching { socksRelay.close() }
         runCatching { controller.shutdown() }

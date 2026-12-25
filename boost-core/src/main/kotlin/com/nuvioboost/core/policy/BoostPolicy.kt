@@ -33,6 +33,8 @@ data class BoostPrefs(
     val respectVpn: Boolean = true,
     /** When signed into Nuvio, automatically disable Nuvio addons and route through Boost when ON, restoring when OFF. */
     val autoRouteNuvioAddons: Boolean = true,
+    /** Automatically delete temporary streamed torrent cache files when the service stops. */
+    val autoCleanTorrentCache: Boolean = true,
 ) {
     /** Decimal bytes limit; 0 means unlimited. */
     val limitBytes: Long get() = if (limitMb <= 0) 0L else limitMb.toLong() * 1_000_000L

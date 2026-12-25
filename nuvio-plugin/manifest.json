@@ -1,0 +1,19 @@
+{
+  "name": "Nuvio Boost Plugin Repo",
+  "version": "0.1.0",
+  "description": "Optional Nuvio JS plugin wrapper that routes streams through the Nuvio Boost Android companion app (Wi-Fi + mobile data).",
+  "author": "nuvio-boost",
+  "scrapers": [
+    {
+      "id": "nuvio-boost-bridge",
+      "name": "Nuvio Boost Bridge",
+      "description": "Queries the local Nuvio Boost companion app for boosted HTTP, HLS, DASH, and Torrent/Magnet streams.",
+      "version": "0.1.0",
+      "filename": "providers/nuvio-boost.js",
+      "supportedTypes": ["movie", "tv", "series"],
+      "enabled": true,
+      "hasSettings": true,
+      "supportedPlatforms": ["android"]
+    }
+  ]
+}

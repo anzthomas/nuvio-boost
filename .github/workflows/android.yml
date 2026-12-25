@@ -1,11 +1,15 @@
-name: Build & Test
+name: Build & Release APK
 
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   test-and-build:
@@ -30,8 +34,22 @@ jobs:
       - name: Build Android debug APK
         run: gradle :android-app:assembleDebug --no-daemon
 
+      - name: Prepare APK name
+        run: cp android-app/build/outputs/apk/debug/android-app-debug.apk NuvioBoost-v0.1.0-debug.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: NuvioBoost-debug-apk
-          path: android-app/build/outputs/apk/debug/android-app-debug.apk
+          path: NuvioBoost-v0.1.0-debug.apk
+
+      - name: Attach APK to v0.1.0-debug release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0-debug
+          name: Nuvio Boost v0.1.0 (Debug)
+          prerelease: true
+          files: NuvioBoost-v0.1.0-debug.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

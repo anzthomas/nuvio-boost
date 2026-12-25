@@ -138,6 +138,7 @@ class BoostForegroundService : Service() {
             onStateChanged = {
                 publishSnapshot()
                 updateNotification(force = true)
+                BoostTileService.requestUpdate(this)
             },
         )
         socksRelay = LocalSocks5Relay(controller, budget, registry)
@@ -246,6 +247,7 @@ class BoostForegroundService : Service() {
         }
         publishSnapshot()
         updateNotification(force = true)
+        BoostTileService.requestUpdate(this)
     }
 
     fun updateUpstreams(list: List<UpstreamAddon>) {
@@ -312,6 +314,119 @@ class BoostForegroundService : Service() {
                 } else {
                     "Added $name (warning: ${probe.error})"
                 }
+            }
+            syncBusy = false
+            publishSnapshot()
+        }
+    }
+
+    fun updateAddon(oldId: String, newRawUrl: String, newLabel: String) {
+        serviceScope.launch {
+            syncBusy = true
+            syncMessage = "Updating addon manifest…"
+            publishSnapshot()
+            val normalized = NuvioCloudSyncClient.ensureManifestSuffix(newRawUrl)
+            val probe = server.addonProxy.probeManifest(normalized)
+            val existing = cachedUpstreams.toMutableList()
+            val idx = existing.indexOfFirst { it.id == oldId }
+            val previous = if (idx >= 0) existing[idx] else null
+            val name = newLabel.trim()
+                .ifBlank { probe.name.orEmpty() }
+                .ifBlank { previous?.name.orEmpty() }
+                .ifBlank { normalized.substringAfter("://").substringBefore('/') }
+
+            val updatedItem = UpstreamAddon(
+                id = normalized,
+                name = name,
+                manifestUrl = normalized,
+                enabled = previous?.enabled ?: true,
+                resources = probe.resources.ifEmpty { previous?.resources.orEmpty() },
+            )
+            if (idx >= 0) existing[idx] = updatedItem else existing.add(updatedItem)
+            cachedUpstreams = existing.distinctBy { it.id }
+            store.saveUpstreamAddons(cachedUpstreams)
+            server.addonProxy.clearStreamCache()
+
+            if (cachedSession != null && cachedPrefs.enabled && cachedPrefs.autoRouteNuvioAddons) {
+                runCatching { syncAndRouteAddonsInternal() }
+                    .onFailure { e -> syncMessage = "Updated $name locally (Nuvio sync failed: ${e.message})" }
+            } else {
+                syncMessage = if (probe.ok) {
+                    "Updated $name (${probe.resources.ifEmpty { listOf("unknown") }.joinToString(", ")})"
+                } else {
+                    "Updated $name (warning: ${probe.error})"
+                }
+            }
+            syncBusy = false
+            publishSnapshot()
+        }
+    }
+
+    fun refreshAddon(addonId: String) {
+        serviceScope.launch {
+            syncBusy = true
+            syncMessage = "Refreshing addon manifest…"
+            publishSnapshot()
+            val current = cachedUpstreams
+            val target = current.firstOrNull { it.id == addonId }
+            if (target != null) {
+                val probe = server.addonProxy.probeManifest(target.manifestUrl)
+                val updated = current.map { addon ->
+                    if (addon.id == addonId && probe.ok) {
+                        addon.copy(
+                            name = probe.name?.takeIf { it.isNotBlank() } ?: addon.name,
+                            resources = probe.resources.ifEmpty { addon.resources },
+                        )
+                    } else {
+                        addon
+                    }
+                }
+                cachedUpstreams = updated
+                store.saveUpstreamAddons(updated)
+                server.addonProxy.clearStreamCache()
+                syncMessage = if (probe.ok) {
+                    "Updated ${probe.name ?: target.name}: OK"
+                } else {
+                    "${target.name}: ${probe.error ?: "unreachable"}"
+                }
+            }
+            syncBusy = false
+            publishSnapshot()
+        }
+    }
+
+    fun pullLatestAddonsFromNuvio() {
+        val session = cachedSession ?: return
+        serviceScope.launch {
+            syncBusy = true
+            syncMessage = "Checking Nuvio Cloud for addon updates…"
+            publishSnapshot()
+            runCatching {
+                val refreshed = ensureValidSession()
+                val cfg = cachedBackend
+                val remote = syncClient.pullAddons(cfg, refreshed, refreshed.profileId)
+                    .filterNot { NuvioCloudSyncClient.isLocalBoostUrl(it.url) }
+                val updated = remote.map { addon ->
+                    val norm = NuvioCloudSyncClient.ensureManifestSuffix(addon.url)
+                    val probe = server.addonProxy.probeManifest(norm)
+                    UpstreamAddon(
+                        id = norm,
+                        name = addon.name.ifBlank { probe.name ?: norm.substringAfter("://").substringBefore('/') },
+                        manifestUrl = norm,
+                        enabled = addon.enabled,
+                        resources = probe.resources,
+                    )
+                }
+                cachedUpstreams = updated
+                store.saveUpstreamAddons(updated)
+                server.addonProxy.clearStreamCache()
+                if (cachedPrefs.enabled && cachedPrefs.autoRouteNuvioAddons) {
+                    syncAndRouteAddonsInternal()
+                } else {
+                    syncMessage = "Pulled ${updated.size} addon(s) from Nuvio"
+                }
+            }.onFailure { e ->
+                syncMessage = "Pull updates failed: ${e.message}"
             }
             syncBusy = false
             publishSnapshot()

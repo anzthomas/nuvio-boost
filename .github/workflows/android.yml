@@ -28,28 +28,40 @@ jobs:
         with:
           gradle-version: '8.8'
 
+      - name: Decode optional release keystore
+        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.jks"
+          echo "RELEASE_KEYSTORE_PATH=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+
       - name: Run boost-core tests
         run: gradle :boost-core:test --no-daemon
 
-      - name: Build Android debug APK
-        run: gradle :android-app:assembleDebug --no-daemon
+      - name: Build Android release APK
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: gradle :android-app:assembleRelease --no-daemon
 
       - name: Prepare APK name
-        run: cp android-app/build/outputs/apk/debug/android-app-debug.apk NuvioBoost-v0.5.0-debug.apk
+        run: cp android-app/build/outputs/apk/release/android-app-release.apk NuvioBoost-v0.6.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NuvioBoost-debug-apk
-          path: NuvioBoost-v0.5.0-debug.apk
+          name: NuvioBoost-v0.6.0-apk
+          path: NuvioBoost-v0.6.0.apk
 
-      - name: Attach APK to v0.5.0-debug release
+      - name: Attach APK to v0.6.0 release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.5.0-debug
-          name: Nuvio Boost v0.5.0 (Debug)
-          prerelease: true
-          files: NuvioBoost-v0.5.0-debug.apk
+          tag_name: v0.6.0
+          name: Nuvio Boost v0.6.0
+          prerelease: false
+          files: NuvioBoost-v0.6.0.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

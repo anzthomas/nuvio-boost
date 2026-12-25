@@ -12,28 +12,29 @@ Adapted from the Boost Mode design, lease-based data budget, SOCKS5 relay isolat
 - **All Stream & Download Types:**
   - **HTTP / MP4 / MKV:** Parallel byte-range striping (`BoostedStreamProxy` for ExoPlayer/mpv, `BoostedHttpDownloader` for multi-part downloads) with automatic Wi-Fi fallback on HTTP 401/403/404/410/416.
   - **HLS (`.m3u8`) & DASH (`.mpd`):** Rewrites manifests, keys, and init segments and prefetches upcoming segments across both networks.
-  - **Torrents & Magnets:** BEP-03 peer wire, BEP-10/09 `ut_metadata`, BEP-11 PEX, BEP-15 UDP/HTTP trackers, BEP-19 web seeds, and BEP-27 private-torrent protection. Enforces Maglev's mobile rules (*extra slots only*, *download-only on mobile*, *drop choked non-seeds after 60s*) with seekable `HTTP 206` streaming at `/torrent/...`.
+  - **Torrents & Magnets:** BEP-03 peer wire, BEP-05 DHT (`get_peers` over UDP for trackerless magnets), BEP-10/09 `ut_metadata`, BEP-11 PEX, BEP-15 UDP/HTTP trackers, BEP-19 web seeds, and BEP-27 private-torrent protection (no DHT/PEX/mobile). Includes persistent resume bitfields (`.resume.bits`), size-based LRU cache cap eviction (2 GB / 5 GB / 10 GB / Unlimited), one-tap cache cleanup in **Downloads**, and seekable `HTTP 206` streaming at `/torrent/...`.
 - **Inline ExoPlayer Playback:** Proxy URLs include file extension hints (`/boost/stream.mp4`, `/boost/stream.m3u8`, `/torrent/video.mkv`) and strip `externalUrl`, `notWebReady`, and `proxyHeaders` (already forwarded inside `&h=`) so Nuvio plays inline inside ExoPlayer instead of launching the Android player chooser.
-- **Nuvio Companion Sync & Dynamic Routing:**
-  - Sign in with your Nuvio Cloud account (or a self-hosted backend) — passwords are never stored.
-  - **When Boost turns ON:** Automatically pauses stream-providing addons inside Nuvio, routes them through `http://127.0.0.1:8765/manifest.json`, and keeps catalog/meta/subtitle-only addons enabled natively so your home screen and search keep working.
+- **Unified Addons & Sync + In-App Addon Updates:**
+  - Single **Addons & Sync** tab combining Nuvio Cloud Sync and manual addon management.
+  - Edit/update any addon's **name** or **manifest URL** in-place, refresh individual addon manifests, or tap **Pull Addon Updates from Nuvio** to sync remote changes.
+  - **When Boost turns ON:** Automatically pauses stream-providing addons inside Nuvio, routes them through `http://127.0.0.1:8765/manifest.json`, and keeps catalog/meta/subtitle-only addons enabled natively.
   - **When Boost turns OFF (or stops):** Removes the local proxy addon and restores your exact original addon order and enabled states.
+- **Quick Settings Tile & Rich Notification:** Toggle Boost Mode directly from the Android Quick Settings shade (`BoostTileService`). The silent ongoing notification uses a monochrome lightning bolt icon (`ic_stat_boost`), combined speed, Wi-Fi vs. mobile split, data cap progress bar, and **Pause/Resume Boost** / **Stop** actions.
 - **Fast Stream Fetching:** Parallel addon fan-out with warm OkHttp connection pooling, tight timeouts (5s connect / 8s read / 8s deadline), and a 60s in-memory stream response cache.
-- **Optimized Background Service & Rich Notification:** In-memory preference/addon caching, `SO_REUSEADDR` socket restarts, adaptive idle polling, and a silent ongoing notification showing combined speed, Wi-Fi vs. mobile split, data cap progress bar, and one-tap **Pause/Resume Boost** / **Stop** actions.
 - **Optional Nuvio JS Plugin (`nuvio-plugin/`):** Hermes/QuickJS-safe bridge for users who also want a plugin under Nuvio's Plugins tab.
 
 ---
 
 ## Download & Install
 
-Grab the latest debug APK from [GitHub Releases](https://github.com/anzthomas/nuvio-boost/releases) (`NuvioBoost-v0.5.0-debug.apk` — built automatically by GitHub Actions on every push to `main`).
+Grab the latest release APK from [GitHub Releases](https://github.com/anzthomas/nuvio-boost/releases) (`NuvioBoost-v0.6.0.apk` — built automatically by GitHub Actions on every push to `main`). To sign with your own keystore in CI, configure the optional repository secrets `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD`.
 
 ## Setup in Nuvio
 
 1. Install and open **Nuvio Boost** (Android 7.0+).
-2. Turn on **Boost Mode** and set your daily/monthly mobile data cap in **Settings**.
-3. **Option A — Automatic (Recommended):** Open the **Sync** tab, sign in to Nuvio Cloud, and tap **Route via Boost**. Stream addons are paused in Nuvio and routed through Boost automatically.
-4. **Option B — Manual:** Add your addon manifest URLs in the **Addons** tab (with live **Test All** health checks), copy `http://127.0.0.1:8765/manifest.json` from the **Boost** tab, and paste it in **Nuvio → Addons → Add addon**.
+2. Turn on **Boost Mode** (or add the **Nuvio Boost** Quick Settings tile) and set your daily/monthly mobile data cap and torrent cache limit in **Settings**.
+3. **Option A — Automatic (Recommended):** Open the **Addons** tab, sign in to Nuvio Cloud, and tap **Route via Boost**. Stream addons are paused in Nuvio and routed through Boost automatically.
+4. **Option B — Manual:** Add or update your addon manifest URLs in the **Addons** tab, copy `http://127.0.0.1:8765/manifest.json` from the **Boost** tab, and paste it in **Nuvio → Addons → Add addon**.
 5. Make sure Nuvio's **Settings → Playback → Player** is set to **Internal (ExoPlayer)**.
 
 > **Debrid & IP-locked Links:** Known debrid domains (Real-Debrid, AllDebrid, TorBox, Premiumize, Offcloud, Debrid-Link), `Cookie`/`Authorization` headers, and YouTube/GoogleVideo hosts are skipped on mobile data by default to avoid HTTP 403s or dual-IP account flags. You can override this in **Settings**.
@@ -49,11 +50,11 @@ nuvio-boost/
 │   ├── core/net/               # DualNetworkProvider, SocketCancelRegistry, LocalSocks5Relay, SkipHostRules
 │   ├── core/http/              # BoostedHttpDownloader, BoostedStreamProxy
 │   ├── core/hls/               # HlsDashRewriter, HlsSegmentCache
-│   ├── core/torrent/           # Bencode, TorrentMetadata, TrackerClient, BoostedTorrentEngine
+│   ├── core/torrent/           # Bencode, TorrentMetadata, TrackerClient, DhtClient, BoostedTorrentEngine
 │   ├── core/addon/             # StremioAddonProxy (parallel fan-out, cache, ExoPlayer rewrite, health checks)
 │   ├── core/proxy/             # LocalBoostServer (127.0.0.1:8765)
 │   └── core/companion/         # NuvioCloudSyncClient, DynamicAddonRouter
-├── android-app/                # Material 3 Compose Android app + ForegroundService
+├── android-app/                # Material 3 Compose Android app + ForegroundService + Quick Settings Tile
 └── nuvio-plugin/               # Optional QuickJS/Hermes-safe Nuvio JS plugin bridge
 ```
 
@@ -63,6 +64,6 @@ nuvio-boost/
 # Run core JVM unit & loopback end-to-end tests
 gradle :boost-core:test
 
-# Build the Android debug APK
-gradle :android-app:assembleDebug
+# Build the Android debug / release APKs
+gradle :android-app:assembleDebug :android-app:assembleRelease
 ```

@@ -64,6 +64,7 @@ class BoostedTorrentEngine(
     private val registry: SocketCancelRegistry,
     private val prefsProvider: () -> BoostPrefs,
     private val trackerClient: TrackerClient = TrackerClient(),
+    private val dhtClient: DhtClient = DhtClient(),
 ) : Closeable {
     companion object {
         const val BLOCK_SIZE = 16 * 1024 // 16 KiB standard BitTorrent block
@@ -173,6 +174,39 @@ class BoostedTorrentEngine(
         runCatching {
             if (downloadDir.exists()) {
                 downloadDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+        }
+        return freed
+    }
+
+    /**
+     * Evicts the oldest cached torrent folders until total cache size <= [maxBytes].
+     * Skips [protectHashHex] (the torrent currently being opened/streamed).
+     */
+    fun enforceCacheCap(maxBytes: Long, protectHashHex: String? = null): Long {
+        if (maxBytes <= 0L || !downloadDir.exists()) return 0L
+        var total = cacheSizeBytes()
+        if (total <= maxBytes) return 0L
+
+        val protected = protectHashHex?.lowercase()
+        val folders = downloadDir.listFiles()
+            ?.filter { it.isDirectory && it.name.lowercase() != protected }
+            ?.sortedBy { dir ->
+                val touchFile = File(dir, ".last_access")
+                if (touchFile.isFile) touchFile.lastModified() else dir.lastModified()
+            }
+            .orEmpty()
+
+        var freed = 0L
+        for (dir in folders) {
+            if (total <= maxBytes) break
+            val dirSize = runCatching {
+                dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }.getOrDefault(0L)
+            sessions.remove(dir.name.lowercase())?.close()
+            if (dir.deleteRecursively()) {
+                total -= dirSize
+                freed += dirSize
             }
         }
         return freed
@@ -439,12 +473,52 @@ class BoostedTorrentEngine(
                         RandomAccessFile(target, "rw").use { it.setLength(f.length) }
                     }
                 }
+                touchLastAccessLocked()
+                loadResumeBitfieldLocked(meta)
+            }
+        }
+
+        private fun touchLastAccessLocked() {
+            runCatching {
+                File(outputRoot, ".last_access").writeText(System.currentTimeMillis().toString())
+            }
+        }
+
+        private fun saveResumeBitfieldLocked() {
+            runCatching {
+                val bytes = synchronized(havePieces) { havePieces.toByteArray() }
+                val tmp = File(outputRoot, ".resume.bits.tmp")
+                val target = File(outputRoot, ".resume.bits")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+            }
+        }
+
+        private fun loadResumeBitfieldLocked(meta: TorrentInfo) {
+            val file = File(outputRoot, ".resume.bits")
+            if (!file.isFile) return
+            val saved = runCatching { BitSet.valueOf(file.readBytes()) }.getOrNull() ?: return
+            var restoredBytes = 0L
+            synchronized(havePieces) {
+                for (i in 0 until meta.pieceCount) {
+                    if (saved.get(i)) {
+                        havePieces.set(i)
+                        restoredBytes += meta.pieceLengthOf(i).toLong()
+                    }
+                }
+            }
+            if (restoredBytes > 0L) {
+                downloadedVerifiedBytes.set(restoredBytes)
             }
         }
 
         private fun announceLoop() {
             while (!closed) {
                 if (!paused && !isComplete()) {
+                    val isPriv = info?.isPrivate == true
                     val left = (info?.totalLength ?: 1L) - downloadedVerifiedBytes.get()
                     val found = trackerClient.announceAll(
                         trackers = trackers,
@@ -452,9 +526,16 @@ class BoostedTorrentEngine(
                         peerId = peerId,
                         port = 6881,
                         left = left,
-                        isPrivate = info?.isPrivate == true,
+                        isPrivate = isPriv,
                     )
                     addCandidatePeers(found)
+
+                    // BEP-05 DHT discovery for trackerless/public magnets (strictly disabled on private torrents).
+                    if (!isPriv) {
+                        val dhtPeers = runCatching { dhtClient.findPeers(infoHash, maxQueries = 16, timeoutMs = 4_000L) }
+                            .getOrElse { emptySet() }
+                        addCandidatePeers(dhtPeers)
+                    }
                 }
                 try {
                     Thread.sleep(30_000L)
@@ -763,6 +844,12 @@ class BoostedTorrentEngine(
             }
             if (newlyAdded) {
                 downloadedVerifiedBytes.addAndGet(data.size.toLong())
+                synchronized(storageLock) {
+                    saveResumeBitfieldLocked()
+                    touchLastAccessLocked()
+                }
+                val cap = prefsProvider().maxTorrentCacheBytes
+                if (cap > 0L) enforceCacheCap(cap, protectHashHex = infoHashHex)
                 stateLock.withLock { pieceAvailable.signalAll() }
                 if (isComplete()) updateWantedGuard()
             }

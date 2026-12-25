@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.nuvioboost.app.service.BoostForegroundService
 import com.nuvioboost.app.service.BoostUiSnapshot
+import com.nuvioboost.core.addon.UpstreamAddon
 import com.nuvioboost.core.companion.NuvioBackendConfig
 import com.nuvioboost.core.policy.BoostPeriod
 import com.nuvioboost.core.policy.BoostPolicy
@@ -381,6 +383,49 @@ private fun AddonsAndSyncTab(s: BoostUiSnapshot) {
     var apiKey by remember(s.backendConfig.anonKey) { mutableStateOf(s.backendConfig.anonKey) }
     var nameInput by remember { mutableStateOf("") }
     var urlInput by remember { mutableStateOf("") }
+    var editingAddon by remember { mutableStateOf<UpstreamAddon?>(null) }
+
+    editingAddon?.let { target ->
+        var editName by remember(target.id) { mutableStateOf(target.name) }
+        var editUrl by remember(target.id) { mutableStateOf(target.manifestUrl) }
+        AlertDialog(
+            onDismissRequest = { editingAddon = null },
+            containerColor = CardDark,
+            title = { Text("Update Addon", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text("Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = editUrl,
+                        onValueChange = { editUrl = it },
+                        label = { Text("Manifest URL") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editUrl.isNotBlank()) {
+                            BoostForegroundService.instance?.updateAddon(target.id, editUrl.trim(), editName.trim())
+                            editingAddon = null
+                        }
+                    },
+                    enabled = editUrl.isNotBlank(),
+                ) { Text("Update & Test") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingAddon = null }) { Text("Cancel") }
+            },
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -540,6 +585,16 @@ private fun AddonsAndSyncTab(s: BoostUiSnapshot) {
                             modifier = Modifier.weight(1f),
                         ) { Text("Restore Originals", fontSize = 12.sp) }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { BoostForegroundService.instance?.pullLatestAddonsFromNuvio() },
+                        enabled = !s.syncBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pull Addon Updates from Nuvio", fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -621,12 +676,34 @@ private fun AddonsAndSyncTab(s: BoostUiSnapshot) {
                             BoostForegroundService.instance?.updateUpstreams(updated)
                         },
                     )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = { BoostForegroundService.instance?.refreshAddon(addon.id) },
+                        enabled = !s.syncBusy,
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Refresh", fontSize = 11.sp)
+                    }
+                    TextButton(
+                        onClick = { editingAddon = addon },
+                        enabled = !s.syncBusy,
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Update", fontSize = 11.sp)
+                    }
                     IconButton(
                         onClick = {
                             BoostForegroundService.instance?.updateUpstreams(s.upstreams.filterNot { it.id == addon.id })
                         },
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ErrorRed)
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ErrorRed, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -657,8 +734,9 @@ private fun DownloadsTab(s: BoostUiSnapshot) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Streamed Torrent Cache", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        val capText = if (s.prefs.maxTorrentCacheGb <= 0) "Unlimited" else "${s.prefs.maxTorrentCacheGb} GB"
                         Text(
-                            "${BoostPolicy.formatSize(s.torrentCacheBytes)} stored locally in Nuvio Boost",
+                            "${BoostPolicy.formatSize(s.torrentCacheBytes)} / $capText stored locally in Nuvio Boost",
                             color = TextMuted,
                             fontSize = 12.sp,
                         )
@@ -856,6 +934,31 @@ private fun SettingsTab(s: BoostUiSnapshot) {
                     valueRange = 1f..8f,
                     steps = 6,
                 )
+            }
+        }
+
+        item {
+            BoostCard {
+                Text("Torrent Cache Limit (LRU auto-evict)", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Oldest streamed torrent folders are automatically removed when cache exceeds this limit.",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(2 to "2 GB", 5 to "5 GB", 10 to "10 GB", 0 to "Unlimited").forEach { (gb, label) ->
+                        FilterChip(
+                            selected = prefs.maxTorrentCacheGb == gb,
+                            onClick = { BoostForegroundService.instance?.updatePrefs(prefs.copy(maxTorrentCacheGb = gb)) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
             }
         }
     }

@@ -35,9 +35,13 @@ data class BoostPrefs(
     val autoRouteNuvioAddons: Boolean = true,
     /** Automatically delete temporary streamed torrent cache files when the service stops. */
     val autoCleanTorrentCache: Boolean = true,
+    /** Size cap for streamed torrent cache in decimal GB (0 = unlimited). */
+    val maxTorrentCacheGb: Int = 5,
 ) {
     /** Decimal bytes limit; 0 means unlimited. */
     val limitBytes: Long get() = if (limitMb <= 0) 0L else limitMb.toLong() * 1_000_000L
+    /** Decimal bytes torrent cache cap; 0 means unlimited. */
+    val maxTorrentCacheBytes: Long get() = if (maxTorrentCacheGb <= 0) 0L else maxTorrentCacheGb.toLong() * 1_000_000_000L
 }
 
 @Serializable

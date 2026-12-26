@@ -49,7 +49,8 @@ class ConfigurableDohDns(
     }
 
     private fun queryDohJson(endpoint: String, hostname: String): List<InetAddress> {
-        val url = "$endpoint?name=$hostname&type=A"
+        val encodedHost = java.net.URLEncoder.encode(hostname, "UTF-8")
+        val url = "$endpoint?name=$encodedHost&type=A"
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/dns-json")

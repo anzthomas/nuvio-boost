@@ -68,8 +68,15 @@ class AppUpdateChecker(
     fun downloadApk(
         release: ReleaseInfo,
         destDir: File,
+        requireSha256: Boolean = true,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File {
+        if (!isAllowedUpdateUrl(release.apkUrl)) {
+            throw IOException("Refusing update download from untrusted URL")
+        }
+        if (requireSha256 && release.expectedSha256.isNullOrBlank()) {
+            throw IOException("Refusing update install: missing SHA-256 checksum")
+        }
         destDir.mkdirs()
         val safeName = release.apkName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val tmpFile = File(destDir, "$safeName.part")
@@ -118,13 +125,25 @@ class AppUpdateChecker(
 
     companion object {
         private val SHA256_REGEX = Regex("""\b([a-fA-F0-9]{64})\b""")
+        private val sharedJson = Json { ignoreUnknownKeys = true }
+        private val ALLOWED_HOSTS = setOf(
+            "github.com",
+            "api.github.com",
+            "objects.githubusercontent.com",
+            "github-releases.githubusercontent.com",
+        )
+
+        fun isAllowedUpdateUrl(rawUrl: String): Boolean = runCatching {
+            val uri = java.net.URI(rawUrl.trim())
+            uri.scheme.equals("https", ignoreCase = true) && uri.host?.lowercase() in ALLOWED_HOSTS
+        }.getOrDefault(false)
 
         fun parseReleasesJson(
             rawJson: String,
             currentVersion: String,
             channel: UpdateChannel = UpdateChannel.STABLE,
         ): UpdateCheckResult {
-            val arr = Json { ignoreUnknownKeys = true }.parseToJsonElement(rawJson).jsonArray
+            val arr = sharedJson.parseToJsonElement(rawJson).jsonArray
             val parsed = arr.mapNotNull { el ->
                 val obj = el.jsonObject
                 if (obj["draft"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null

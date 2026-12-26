@@ -100,6 +100,31 @@ class MainActivity : ComponentActivity() {
                     onSurface = TextPrimary,
                 ),
             ) {
+                pendingDownload.value?.let { (url, title) ->
+                    AlertDialog(
+                        onDismissRequest = { pendingDownload.value = null },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        title = { Text("Start Download?", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                        text = { Text(url, color = TextMuted, fontSize = 12.sp, maxLines = 4) },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val svcIntent = Intent(this@MainActivity, BoostForegroundService::class.java).apply {
+                                        action = BoostForegroundService.ACTION_ADD_DOWNLOAD
+                                        putExtra(BoostForegroundService.EXTRA_URL, url)
+                                        putExtra(BoostForegroundService.EXTRA_TITLE, title)
+                                    }
+                                    startService(svcIntent)
+                                    Toast.makeText(this@MainActivity, "Added to Nuvio Boost", Toast.LENGTH_SHORT).show()
+                                    pendingDownload.value = null
+                                },
+                            ) { Text("Download") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pendingDownload.value = null }) { Text("Cancel") }
+                        },
+                    )
+                }
                 NuvioBoostApp(bg = bg, card = card, initialTab = tabForShortcut(intent))
             }
         }
@@ -115,6 +140,8 @@ class MainActivity : ComponentActivity() {
         "com.nuvioboost.SHORTCUT_CLEAN_CACHE" -> 2
         else -> 0
     }
+
+    private val pendingDownload = mutableStateOf<Pair<String, String>?>(null)
 
     private fun handleIncomingIntent(intent: Intent?) {
         when (intent?.action) {
@@ -139,13 +166,7 @@ class MainActivity : ComponentActivity() {
             else -> null
         }?.trim().orEmpty()
         if (url.startsWith("http://", true) || url.startsWith("https://", true) || url.startsWith("magnet:", true)) {
-            val svcIntent = Intent(this, BoostForegroundService::class.java).apply {
-                action = BoostForegroundService.ACTION_ADD_DOWNLOAD
-                putExtra(BoostForegroundService.EXTRA_URL, url)
-                putExtra(BoostForegroundService.EXTRA_TITLE, intent?.getStringExtra("title").orEmpty())
-            }
-            startService(svcIntent)
-            Toast.makeText(this, "Added to Nuvio Boost", Toast.LENGTH_SHORT).show()
+            pendingDownload.value = url to intent?.getStringExtra("title").orEmpty()
         }
     }
 }
@@ -208,7 +229,7 @@ private fun BoostCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        color = CardDark,
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = modifier.fillMaxWidth(),
@@ -532,7 +553,7 @@ private fun AddonsAndSyncTab(s: BoostUiSnapshot) {
         var editUrl by remember(target.id) { mutableStateOf(target.manifestUrl) }
         AlertDialog(
             onDismissRequest = { editingAddon = null },
-            containerColor = CardDark,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Update Addon", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -990,7 +1011,7 @@ private fun SettingsTab(s: BoostUiSnapshot) {
     if (showImportDialog) {
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
-            containerColor = CardDark,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Restore Config JSON", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(

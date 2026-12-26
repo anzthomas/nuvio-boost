@@ -163,8 +163,13 @@ class BoostedTorrentEngine(
 
     fun remove(infoHashHex: String) {
         val key = infoHashHex.lowercase()
+        if (!key.matches(Regex("^[0-9a-f]{40}$"))) return
         sessions.remove(key)?.close()
-        runCatching { File(downloadDir, key).deleteRecursively() }
+        runCatching {
+            val target = File(downloadDir, key).canonicalFile
+            val root = downloadDir.canonicalFile
+            if (target.parentFile == root && target.exists()) target.deleteRecursively()
+        }
     }
 
     /** Total disk bytes currently occupied by cached torrent files. */
@@ -522,6 +527,15 @@ class BoostedTorrentEngine(
         private fun loadResumeBitfieldLocked(meta: TorrentInfo) {
             val file = File(outputRoot, ".resume.bits")
             if (!file.isFile) return
+            // Guard against stale resume bitfields if backing files were truncated or deleted.
+            val filesValid = meta.files.all { entry ->
+                val target = File(outputRoot, entry.path)
+                target.isFile && target.length() == entry.length
+            }
+            if (!filesValid) {
+                file.delete()
+                return
+            }
             val saved = runCatching { BitSet.valueOf(file.readBytes()) }.getOrNull() ?: return
             var restoredBytes = 0L
             synchronized(havePieces) {

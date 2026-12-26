@@ -3,6 +3,7 @@ package com.nuvioboost.app.service
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,35 @@ import com.nuvioboost.core.policy.BoostPolicy
 import com.nuvioboost.core.policy.BoostState
 
 /**
+ * Non-exported receiver that handles widget toggle clicks so external apps cannot
+ * broadcast toggle/stop intents into Nuvio Boost.
+ */
+class WidgetActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != BoostWidgetProvider.ACTION_WIDGET_TOGGLE) return
+        val store = BoostStore(context)
+        val status = BoostForegroundService.status.value
+        val currentEnabled = if (status.serviceRunning) status.prefs.enabled else store.loadBoostPrefs().enabled
+        val nextEnabled = !currentEnabled
+        val nextPrefs = (if (status.serviceRunning) status.prefs else store.loadBoostPrefs())
+            .copy(enabled = nextEnabled)
+        store.saveBoostPrefs(nextPrefs)
+
+        if (nextEnabled) {
+            val svc = BoostForegroundService.instance
+            if (svc != null) svc.updatePrefs(nextPrefs) else BoostForegroundService.ensureStarted(context)
+        } else {
+            val svc = BoostForegroundService.instance
+            if (svc != null) {
+                svc.stopBoostAndService()
+            }
+        }
+        BoostWidgetProvider.updateAll(context)
+        BoostTileService.requestUpdate(context)
+    }
+}
+
+/**
  * Compact 1x1 / 2x1 home screen widget displaying live Boost status & speed with one-tap toggle.
  */
 class BoostWidgetProvider : AppWidgetProvider() {
@@ -20,37 +50,6 @@ class BoostWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         appWidgetIds.forEach { id ->
             appWidgetManager.updateAppWidget(id, buildViews(context))
-        }
-    }
-
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_WIDGET_TOGGLE) {
-            val store = BoostStore(context)
-            val status = BoostForegroundService.status.value
-            val currentEnabled = if (status.serviceRunning) status.prefs.enabled else store.loadBoostPrefs().enabled
-            val nextEnabled = !currentEnabled
-            val nextPrefs = (if (status.serviceRunning) status.prefs else store.loadBoostPrefs())
-                .copy(enabled = nextEnabled)
-            store.saveBoostPrefs(nextPrefs)
-
-            if (nextEnabled) {
-                val svc = BoostForegroundService.instance
-                if (svc != null) svc.updatePrefs(nextPrefs) else BoostForegroundService.ensureStarted(context)
-            } else {
-                val svc = BoostForegroundService.instance
-                if (svc != null) {
-                    svc.updatePrefs(nextPrefs)
-                    runCatching {
-                        context.startService(
-                            Intent(context, BoostForegroundService::class.java)
-                                .setAction(BoostForegroundService.ACTION_STOP_SERVICE),
-                        )
-                    }
-                }
-            }
-            updateAll(context)
-            BoostTileService.requestUpdate(context)
         }
     }
 
@@ -97,7 +96,7 @@ class BoostWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_subtitle, subtitle)
             views.setTextColor(R.id.widget_subtitle, color)
 
-            val toggleIntent = Intent(context, BoostWidgetProvider::class.java).setAction(ACTION_WIDGET_TOGGLE)
+            val toggleIntent = Intent(context, WidgetActionReceiver::class.java).setAction(ACTION_WIDGET_TOGGLE)
             val pi = PendingIntent.getBroadcast(
                 context,
                 42,

@@ -64,11 +64,7 @@ class BoostTileService : TileService() {
         } else {
             val svc = BoostForegroundService.instance
             if (svc != null) {
-                svc.updatePrefs(nextPrefs)
-                // Cleanly stop the service so the ongoing notification disappears.
-                val stopIntent = Intent(this, BoostForegroundService::class.java)
-                    .setAction(BoostForegroundService.ACTION_STOP_SERVICE)
-                runCatching { startService(stopIntent) }
+                svc.stopBoostAndService()
             }
             refreshTile(enabledOverride = false, forceConnecting = false)
             Toast.makeText(this, "Nuvio Boost stopped", Toast.LENGTH_SHORT).show()

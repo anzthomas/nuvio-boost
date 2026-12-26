@@ -73,9 +73,15 @@ class LocalBoostServer(
     )
 
     private val running = AtomicBoolean(true)
-    private val executor = Executors.newCachedThreadPool { r ->
-        Thread(r, "nuvio-boost-http").apply { isDaemon = true }
-    }
+    private val executor = java.util.concurrent.ThreadPoolExecutor(
+        4,
+        64,
+        30L,
+        java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue(128),
+        { r -> Thread(r, "nuvio-boost-http").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(),
+    )
 
     init {
         executor.execute { acceptLoop() }
@@ -128,19 +134,29 @@ class LocalBoostServer(
         val out = BufferedOutputStream(socket.getOutputStream())
 
         val requestLine = reader.readLine() ?: return
+        if (requestLine.length > 8192) return sendText(out, 414, "URI Too Long", "text/plain", "Request line too long")
         val parts = requestLine.split(' ')
         if (parts.size < 2) return
         val method = parts[0].uppercase()
         val rawTarget = parts[1]
 
         val reqHeaders = linkedMapOf<String, String>()
+        var headerCount = 0
         while (true) {
             val line = reader.readLine() ?: break
             if (line.isEmpty()) break
+            if (++headerCount > 64 || line.length > 8192) {
+                return sendText(out, 431, "Request Header Fields Too Large", "text/plain", "Too many headers")
+            }
             val colon = line.indexOf(':')
             if (colon > 0) {
                 reqHeaders[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
             }
+        }
+
+        // Prevent DNS rebinding from external websites targeting 127.0.0.1.
+        if (!isAllowedHostHeader(reqHeaders["host"])) {
+            return sendText(out, 403, "Forbidden", "text/plain", "Invalid Host header")
         }
 
         val path = rawTarget.substringBefore('?')
@@ -153,8 +169,14 @@ class LocalBoostServer(
             path.startsWith("/subtitles/") && path.endsWith(".json") -> handleAddonRoute(out, "subtitles", path)
             path.startsWith("/catalog/") && path.endsWith(".json") -> handleAddonRoute(out, "catalog", path)
             path.startsWith("/meta/") && path.endsWith(".json") -> handleAddonRoute(out, "meta", path)
-            path == "/api/status" -> sendText(out, 200, "OK", "application/json", buildStatusJson())
-            path == "/api/wrap" -> handleWrap(out, query)
+            path == "/api/status" -> {
+                if (!checkToken(query)) return sendText(out, 403, "Forbidden", "text/plain", "Invalid token")
+                sendText(out, 200, "OK", "application/json", buildStatusJson())
+            }
+            path == "/api/wrap" -> {
+                if (!checkToken(query)) return sendText(out, 403, "Forbidden", "text/plain", "Invalid token")
+                handleWrap(out, query)
+            }
             path == "/boost" || path.startsWith("/boost/") -> {
                 if (!checkToken(query)) return sendText(out, 403, "Forbidden", "text/plain", "Invalid token")
                 handleBoostStream(socket, out, method, reqHeaders, query)
@@ -212,6 +234,9 @@ class LocalBoostServer(
     ) {
         val targetUrl = query["url"]?.firstOrNull()?.takeIf { it.isNotBlank() }
             ?: return sendText(out, 400, "Bad Request", "text/plain", "Missing url")
+        if (!isAllowedProxyUrl(targetUrl)) {
+            return sendText(out, 403, "Forbidden", "text/plain", "Blocked target URL")
+        }
         val upstreamHeaders = decodeHeaders(query["h"]?.firstOrNull())
 
         if (HlsDashRewriter.isM3u8(targetUrl, null)) {
@@ -238,6 +263,9 @@ class LocalBoostServer(
         }
 
         val probe = streamProxy.probeCached(targetUrl, upstreamHeaders)
+        if (!isAllowedProxyUrl(probe.finalUrl)) {
+            return sendText(out, 403, "Forbidden", "text/plain", "Blocked redirect target")
+        }
         if (HlsDashRewriter.isM3u8(probe.finalUrl, probe.contentType)) {
             val text = hlsCache.fetchText(probe.finalUrl, upstreamHeaders)
             val (rewritten, segments) = HlsDashRewriter.rewriteM3u8(text, probe.finalUrl) { segUrl ->
@@ -300,6 +328,9 @@ class LocalBoostServer(
     private fun handleHlsSegment(out: OutputStream, query: Map<String, List<String>>) {
         val segUrl = query["url"]?.firstOrNull()?.takeIf { it.isNotBlank() }
             ?: return sendText(out, 400, "Bad Request", "text/plain", "Missing segment url")
+        if (!isAllowedProxyUrl(segUrl)) {
+            return sendText(out, 403, "Forbidden", "text/plain", "Blocked segment URL")
+        }
         val headers = decodeHeaders(query["h"]?.firstOrNull())
         val seg = hlsCache.getOrFetch(segUrl, headers, preferMobile = network.isMobileBoostActive())
         writeResponseHeaders(
@@ -419,8 +450,38 @@ class LocalBoostServer(
         }
     }
 
+    private fun isAllowedHostHeader(hostHeader: String?): Boolean {
+        if (hostHeader.isNullOrBlank()) return true // Direct HTTP/1.0 or loopback clients
+        val host = hostHeader.trim().substringBefore(':').lowercase()
+        return host == "127.0.0.1" || host == "localhost"
+    }
+
+    private fun isAllowedProxyUrl(rawUrl: String): Boolean {
+        val uri = runCatching { java.net.URI(rawUrl.trim()) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
+        // Relax loopback only when JVM tests explicitly allow loopback on the provider.
+        val allowLoopback = runCatching {
+            network.isAllowedMobileAddress(InetAddress.getLoopbackAddress())
+        }.getOrDefault(false)
+        if (allowLoopback && (host == "127.0.0.1" || host.equals("localhost", true))) return true
+        val addrs = runCatching { InetAddress.getAllByName(host) }.getOrNull() ?: return false
+        if (addrs.isEmpty()) return false
+        return addrs.all { addr ->
+            !addr.isLoopbackAddress &&
+                !addr.isLinkLocalAddress &&
+                !addr.isSiteLocalAddress &&
+                !addr.isAnyLocalAddress &&
+                !addr.isMulticastAddress
+        }
+    }
+
     private fun checkToken(query: Map<String, List<String>>): Boolean =
         query["token"]?.firstOrNull() == token
+
+    private fun sanitizeHeaderValue(value: String): String =
+        value.replace("\r", "").replace("\n", "")
 
     private fun writeResponseHeaders(
         out: OutputStream,
@@ -432,12 +493,12 @@ class LocalBoostServer(
         contentRange: String?,
     ) {
         val sb = StringBuilder()
-        sb.append("HTTP/1.1 $code $reason\r\n")
-        sb.append("Content-Type: $contentType\r\n")
+        sb.append("HTTP/1.1 $code ${sanitizeHeaderValue(reason)}\r\n")
+        sb.append("Content-Type: ${sanitizeHeaderValue(contentType)}\r\n")
         if (contentLength != null) sb.append("Content-Length: $contentLength\r\n")
         if (acceptRanges) sb.append("Accept-Ranges: bytes\r\n")
-        if (contentRange != null) sb.append("Content-Range: $contentRange\r\n")
-        sb.append("Access-Control-Allow-Origin: *\r\n")
+        if (contentRange != null) sb.append("Content-Range: ${sanitizeHeaderValue(contentRange)}\r\n")
+        sb.append("X-Content-Type-Options: nosniff\r\n")
         sb.append("Connection: close\r\n\r\n")
         out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
         out.flush()
@@ -463,8 +524,8 @@ class LocalBoostServer(
         val map = linkedMapOf<String, MutableList<String>>()
         rawQuery.split('&').forEach { part ->
             if (part.isBlank()) return@forEach
-            val k = URLDecoder.decode(part.substringBefore('='), "UTF-8")
-            val v = URLDecoder.decode(part.substringAfter('=', ""), "UTF-8")
+            val k = runCatching { URLDecoder.decode(part.substringBefore('='), "UTF-8") }.getOrElse { return@forEach }
+            val v = runCatching { URLDecoder.decode(part.substringAfter('=', ""), "UTF-8") }.getOrElse { return@forEach }
             map.getOrPut(k) { mutableListOf() }.add(v)
         }
         return map

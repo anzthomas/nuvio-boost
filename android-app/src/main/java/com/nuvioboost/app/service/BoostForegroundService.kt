@@ -648,6 +648,16 @@ class BoostForegroundService : Service() {
         syncMessage = "Routed ${result.pausedCount} stream addon(s) via Boost · kept ${result.keptEnabledCount} catalog/meta addon(s) active"
     }
 
+    private val restoreLock = Any()
+
+    fun stopBoostAndService() {
+        val disabled = cachedPrefs.copy(enabled = false)
+        cachedPrefs = disabled
+        store.saveBoostPrefs(disabled)
+        controller.updatePrefs(disabled)
+        stopSelf()
+    }
+
     fun restoreNuvioAddons() {
         serviceScope.launch {
             syncBusy = true
@@ -661,11 +671,12 @@ class BoostForegroundService : Service() {
         }
     }
 
-    private fun restoreNuvioAddonsInternal() {
+    private fun restoreNuvioAddonsInternal() = synchronized(restoreLock) {
         val backup = cachedBackup ?: run {
             syncMessage = "No backup snapshot to restore"
-            return
+            return@synchronized
         }
+        if (!backup.routingActive) return@synchronized
         val cfg = cachedBackend
         val session = ensureValidSession()
         val current = syncClient.pullAddons(cfg, session, backup.profileId)

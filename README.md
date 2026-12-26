@@ -8,7 +8,7 @@
 
 **Dual-network Wi-Fi + mobile data bonding companion and local Stremio/Nuvio addon proxy.**
 
-**[Download v0.6.1](https://github.com/anzthomas/nuvio-boost/releases/latest)** &nbsp;·&nbsp; **[Quick Start](#quick-start)** &nbsp;·&nbsp; **[Architecture](#under-the-hood)** &nbsp;·&nbsp; **[Build](#build--test)** &nbsp;·&nbsp; **[License](LICENSE)**
+**[Download v0.6.2](https://github.com/anzthomas/nuvio-boost/releases/latest)** &nbsp;·&nbsp; **[Quick Start](#quick-start)** &nbsp;·&nbsp; **[Architecture](#under-the-hood)** &nbsp;·&nbsp; **[Build](#build--test)** &nbsp;·&nbsp; **[License](LICENSE)**
 
 <br />
 
@@ -32,7 +32,7 @@
 
 | Platform | Download |
 | :--- | :--- |
-| **Android** · 7.0+ | **[NuvioBoost-v0.6.1.apk](https://github.com/anzthomas/nuvio-boost/releases/latest/download/NuvioBoost-v0.6.1.apk)** (~11.0 MB) · [All Releases](https://github.com/anzthomas/nuvio-boost/releases) |
+| **Android** · 7.0+ | **[NuvioBoost-v0.6.2.apk](https://github.com/anzthomas/nuvio-boost/releases/latest/download/NuvioBoost-v0.6.2.apk)** (~11.0 MB) · [All Releases](https://github.com/anzthomas/nuvio-boost/releases) |
 
 1. **Install & open** **Nuvio Boost** (Android 7.0+).
 2. **Enable Boost Mode** (or add the **Nuvio Boost** Quick Settings tile) and configure your daily/monthly mobile data cap and torrent cache limit in **Settings**.

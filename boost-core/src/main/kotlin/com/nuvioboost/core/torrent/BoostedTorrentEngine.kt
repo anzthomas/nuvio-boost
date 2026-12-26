@@ -653,7 +653,7 @@ class BoostedTorrentEngine(
             }
 
             try {
-                socket.soTimeout = 15_000
+                socket.soTimeout = 30_000
                 val input = DataInputStream(socket.getInputStream())
                 val output = DataOutputStream(socket.getOutputStream())
 
@@ -676,6 +676,7 @@ class BoostedTorrentEngine(
                 val supportsExt = (reply[25].toInt() and 0x10) != 0
                 var peerUtMetadataId = 0
                 var peerUtPexId = 0
+                var peerMaxPipeline = 16 // Conservative default respected by libtorrent/qBittorrent/Transmission
 
                 if (supportsExt) {
                     val extDict = mutableMapOf<String, BValue>(
@@ -688,7 +689,8 @@ class BoostedTorrentEngine(
                     val payload = Bencode.encode(
                         Bencode.dictOf(
                             "m" to BValue.BDict(LinkedHashMap(extDict)),
-                            "v" to Bencode.str("NuvioBoost 0.1"),
+                            "v" to Bencode.str("NuvioBoost 0.6.3"),
+                            "reqq" to Bencode.int(64L),
                         ),
                     )
                     sendExtended(output, 0, payload)
@@ -701,7 +703,38 @@ class BoostedTorrentEngine(
                 var peerChoking = true
                 var chokedSinceMs = System.currentTimeMillis()
                 var activePiece = -1
-                var pendingBlocks = 0
+                val pendingOffsets = LinkedHashMap<Int, Long>() // blockOffset -> sentAtMs
+
+                fun topUpPipeline(cur: TorrentInfo) {
+                    if (peerChoking || activePiece < 0) return
+                    val now = System.currentTimeMillis()
+                    val pLen = cur.pieceLengthOf(activePiece)
+                    val assembly = pieceBuffers.computeIfAbsent(activePiece) { PieceAssembly(pLen) }
+                    if (assembly.isComplete()) {
+                        finishPieceIfReady(cur, activePiece, assembly)
+                        pendingOffsets.clear()
+                        activePiece = -1
+                        return
+                    }
+                    // Drop any block offset already fulfilled by another peer or timed out (> 6s).
+                    val it = pendingOffsets.entries.iterator()
+                    while (it.hasNext()) {
+                        val (off, sentAt) = it.next()
+                        if (assembly.hasBlock(off) || now - sentAt > 6_000L) {
+                            it.remove()
+                        }
+                    }
+                    // Fill sliding window up to peerMaxPipeline.
+                    var off = 0
+                    while (off < pLen && pendingOffsets.size < peerMaxPipeline) {
+                        if (!assembly.hasBlock(off) && !pendingOffsets.containsKey(off)) {
+                            val blkLen = minOf(BLOCK_SIZE, pLen - off)
+                            sendRequest(output, activePiece, off, blkLen)
+                            pendingOffsets[off] = now
+                        }
+                        off += BLOCK_SIZE
+                    }
+                }
 
                 while (!closed && !paused && !isComplete()) {
                     if (useMobile && (ticket?.isCancelled() == true || !network.isMobileBoostActive())) return
@@ -712,27 +745,15 @@ class BoostedTorrentEngine(
                         if (!isSeed) return
                     }
 
-                    // Pipeline requests when unchoked and metadata is ready
+                    // Pick a piece and keep the sliding window full when unchoked and metadata is ready.
                     val cur = info
-                    if (!peerChoking && cur != null && activePiece < 0) {
-                        activePiece = pickNextPiece(cur, peerPieces)
+                    if (!peerChoking && cur != null) {
+                        if (activePiece < 0) {
+                            activePiece = pickNextPiece(cur, peerPieces)
+                            pendingOffsets.clear()
+                        }
                         if (activePiece >= 0) {
-                            val pLen = cur.pieceLengthOf(activePiece)
-                            val assembly = pieceBuffers.computeIfAbsent(activePiece) { PieceAssembly(pLen) }
-                            var off = 0
-                            pendingBlocks = 0
-                            while (off < pLen) {
-                                val blkLen = minOf(BLOCK_SIZE, pLen - off)
-                                if (!assembly.hasBlock(off)) {
-                                    sendRequest(output, activePiece, off, blkLen)
-                                    pendingBlocks += 1
-                                }
-                                off += blkLen
-                            }
-                            if (pendingBlocks == 0) {
-                                finishPieceIfReady(cur, activePiece, assembly)
-                                activePiece = -1
-                            }
+                            topUpPipeline(cur)
                         }
                     }
 
@@ -752,6 +773,7 @@ class BoostedTorrentEngine(
                         MSG_CHOKE -> {
                             peerChoking = true
                             chokedSinceMs = System.currentTimeMillis()
+                            pendingOffsets.clear()
                             if (activePiece >= 0) {
                                 inFlightPieces.remove(activePiece)
                                 activePiece = -1
@@ -781,10 +803,13 @@ class BoostedTorrentEngine(
                             val assembly = pieceBuffers[pIdx]
                             if (assembly != null) {
                                 assembly.putBlock(begin, block)
-                                if (pIdx == activePiece && pendingBlocks > 0) pendingBlocks -= 1
+                                if (pIdx == activePiece) pendingOffsets.remove(begin)
                                 if (assembly.isComplete()) {
                                     finishPieceIfReady(cur, pIdx, assembly)
-                                    if (pIdx == activePiece) activePiece = -1
+                                    if (pIdx == activePiece) {
+                                        pendingOffsets.clear()
+                                        activePiece = -1
+                                    }
                                 }
                             }
                         }
@@ -800,6 +825,10 @@ class BoostedTorrentEngine(
                                     val m = dict?.getDict("m")
                                     peerUtMetadataId = m?.getLong("ut_metadata")?.toInt() ?: 0
                                     peerUtPexId = m?.getLong("ut_pex")?.toInt() ?: 0
+                                    val remoteReqq = dict?.getLong("reqq")?.toInt() ?: 0
+                                    if (remoteReqq > 0) {
+                                        peerMaxPipeline = remoteReqq.coerceIn(4, 32)
+                                    }
                                     val ms = dict?.getLong("metadata_size")?.toInt() ?: -1
                                     if (info == null && ms > 0 && peerUtMetadataId > 0) {
                                         initMetadataSize(ms)

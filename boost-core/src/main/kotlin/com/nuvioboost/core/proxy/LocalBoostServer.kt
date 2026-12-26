@@ -118,8 +118,11 @@ class LocalBoostServer(
             executor.execute {
                 try {
                     handleConnection(client)
-                } catch (_: Exception) {
-                    // Client disconnect / socket closed
+                } catch (e: Exception) {
+                    val msg = e.message
+                    if (!msg.isNullOrBlank()) {
+                        com.nuvioboost.core.diagnostics.BoostLogBuffer.add("PROXY", msg)
+                    }
                 } finally {
                     runCatching { client.close() }
                 }

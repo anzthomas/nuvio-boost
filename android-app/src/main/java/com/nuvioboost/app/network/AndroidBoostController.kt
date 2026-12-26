@@ -15,6 +15,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.telephony.TelephonyManager
 import android.util.Log
+import com.nuvioboost.core.diagnostics.BoostLogBuffer
+import com.nuvioboost.core.net.ConfigurableDohDns
+import com.nuvioboost.core.net.DohProvider
 import com.nuvioboost.core.net.DualNetworkProvider
 import com.nuvioboost.core.net.HttpClientFactory
 import com.nuvioboost.core.net.PublicAddressFilter
@@ -30,6 +33,7 @@ import okhttp3.OkHttpClient
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
+import java.util.Calendar
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -39,7 +43,8 @@ import java.util.concurrent.TimeUnit
  *
  * Requests `TRANSPORT_CELLULAR` while Wi-Fi remains the default network, enforces every
  * safety rule (VPN, roaming, Data Saver, Battery Saver, thermal throttling, charging-only,
- * data cap), and exposes bound `Socket`s + `OkHttpClient` to `boost-core`.
+ * low battery, screen-off idle, Night Owl schedule, data cap), and exposes bound `Socket`s +
+ * `OkHttpClient` to `boost-core`.
  */
 class AndroidBoostController(
     context: Context,
@@ -64,6 +69,9 @@ class AndroidBoostController(
     private var defaultVpn = false
     private var vpnSeenAt = 0L
     private var charging = true
+    @Volatile var batteryLevelPct: Int = 100
+        private set
+    private var screenInteractive = true
     private var dataSaver = false
     private var batterySaver = false
     private var hot = false
@@ -92,9 +100,22 @@ class AndroidBoostController(
     private var saverReceiver: BroadcastReceiver? = null
     private var powerReceiver: BroadcastReceiver? = null
     private var batteryReceiver: BroadcastReceiver? = null
+    private var screenReceiver: BroadcastReceiver? = null
     private var thermalListener: Any? = null
 
-    override val wifiHttpClient: OkHttpClient = HttpClientFactory.buildClient()
+    private val dohDns = ConfigurableDohDns(
+        providerProvider = {
+            when (prefs.dohProvider.lowercase()) {
+                "cloudflare" -> DohProvider.CLOUDFLARE
+                "quad9" -> DohProvider.QUAD9
+                else -> DohProvider.OFF
+            }
+        },
+    )
+
+    override val wifiHttpClient: OkHttpClient = HttpClientFactory.buildClient(dns = dohDns)
+
+    val isHotNow: Boolean get() = synchronized(lock) { hot }
 
     override fun isMobileBoostActive(): Boolean =
         synchronized(lock) {
@@ -195,6 +216,7 @@ class AndroidBoostController(
             saverReceiver = registerReceiver(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED)
             powerReceiver = registerReceiver(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             batteryReceiver = registerReceiver(Intent.ACTION_BATTERY_CHANGED)
+            screenReceiver = registerMultiReceiver(Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startThermal()
             registerDefaultNetworkWatcherLocked()
             evaluateLocked()
@@ -242,9 +264,11 @@ class AndroidBoostController(
             saverReceiver?.let { unregisterQuietly(it) }
             powerReceiver?.let { unregisterQuietly(it) }
             batteryReceiver?.let { unregisterQuietly(it) }
+            screenReceiver?.let { unregisterQuietly(it) }
             saverReceiver = null
             powerReceiver = null
             batteryReceiver = null
+            screenReceiver = null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 thermalListener?.let { l ->
                     runCatching {
@@ -274,6 +298,11 @@ class AndroidBoostController(
 
         val holding = cellCallback != null || appliedHandle > 0L
         val heldWanted = rawWanted || (holding && wantedFalseSince != 0L && now - wantedFalseSince < BoostPolicy.IDLE_RELEASE_MS)
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val outsideSchedule = prefs.scheduleEnabled &&
+            !BoostPolicy.isWithinSchedule(hour, prefs.scheduleStartHour, prefs.scheduleEndHour)
+        val lowBatt = prefs.autoPauseLowBattery && !charging && batteryLevelPct <= prefs.lowBatteryThresholdPct
+        val screenOffIdle = prefs.autoPauseScreenOff && !screenInteractive && !rawWanted
 
         val inputs = BoostInputs(
             enabled = prefs.enabled,
@@ -287,6 +316,9 @@ class AndroidBoostController(
             hot = hot,
             chargingOnly = prefs.chargingOnly,
             charging = charging,
+            lowBattery = lowBatt,
+            screenOffIdle = screenOffIdle,
+            outsideSchedule = outsideSchedule,
             capHit = budget.isCapHit(),
             userStopped = userStopped,
             engineUp = true,
@@ -339,7 +371,9 @@ class AndroidBoostController(
             (requestFailed || bindFailed || (waitingSince != 0L && now - waitingSince >= BoostPolicy.UNAVAILABLE_AFTER_MS))
         val next = BoostPolicy.state(inputs, appliedHandle > 0L, unavailable, registry.isMobileFailing())
         if (next != state) {
-            Log.i(TAG, "Boost state $state -> $next (wifi=${inputs.onWifi} wanted=$rawWanted handle=${appliedHandle > 0L})")
+            val msg = "State $state -> $next (wifi=${inputs.onWifi} wanted=$rawWanted batt=$batteryLevelPct%)"
+            Log.i(TAG, msg)
+            BoostLogBuffer.add("CTRL", msg)
             state = next
             runCatching { onStateChanged(next) }
         }
@@ -466,15 +500,19 @@ class AndroidBoostController(
 
     private fun readAndroidLocked() {
         batterySaver = runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
+        screenInteractive = runCatching { pm?.isInteractive != false }.getOrDefault(true)
         dataSaver = runCatching {
             cm?.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
         }.getOrDefault(false)
         roaming = runCatching { tm?.isNetworkRoaming == true }.getOrDefault(false)
-        charging = runCatching {
+        runCatching {
             val intent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-            status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-        }.getOrDefault(true)
+            charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            if (level >= 0 && scale > 0) batteryLevelPct = (level * 100) / scale
+        }
     }
 
     private fun scheduleNextLocked(
@@ -501,14 +539,17 @@ class AndroidBoostController(
         }
     }
 
-    private fun registerReceiver(action: String): BroadcastReceiver? {
+    private fun registerReceiver(action: String): BroadcastReceiver? = registerMultiReceiver(action)
+
+    private fun registerMultiReceiver(vararg actions: String): BroadcastReceiver? {
         val r = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 runCatching { executor.execute { evaluate() } }
             }
         }
         return runCatching {
-            appContext.registerReceiver(r, IntentFilter(action))
+            val filter = IntentFilter().apply { actions.forEach { addAction(it) } }
+            appContext.registerReceiver(r, filter)
             r
         }.getOrNull()
     }
@@ -538,6 +579,7 @@ class AndroidBoostController(
                 cellNetwork = network
                 cellUsable = false
                 bindFailed = false
+                BoostLogBuffer.add("CELL", "Cellular network available")
                 evaluateLocked()
             }
         }
@@ -560,6 +602,11 @@ class AndroidBoostController(
                 if (cellNetwork == network) {
                     cellNetwork = null
                     cellUsable = false
+                    cachedMobileClient = null
+                    cachedMobileNet = null
+                    // Reconnect immediately on 5G/4G/LTE handoff.
+                    requestRetryAt = 0L
+                    BoostLogBuffer.add("CELL", "Cellular lost — auto-reconnecting")
                 }
                 evaluateLocked()
             }

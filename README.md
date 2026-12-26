@@ -27,7 +27,7 @@ Adapted from the Boost Mode design, lease-based data budget, SOCKS5 relay isolat
 
 ## Download & Install
 
-Grab the latest release APK from [GitHub Releases](https://github.com/anzthomas/nuvio-boost/releases) (`NuvioBoost-v0.6.0.apk` — built automatically by GitHub Actions on every push to `main`). To sign with your own keystore in CI, configure the optional repository secrets `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD`.
+Grab the latest release APK from [GitHub Releases](https://github.com/anzthomas/nuvio-boost/releases) (`NuvioBoost-v0.6.1.apk` — built automatically by GitHub Actions on every push to `main`). To sign with a permanent keystore so in-place self-updates always verify cleanly, configure the repository secrets `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD`.
 
 ## Setup in Nuvio
 

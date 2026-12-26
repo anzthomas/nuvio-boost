@@ -56,13 +56,11 @@ class LocalBoostServer(
 ) : Closeable {
     private val json = Json { ignoreUnknownKeys = true }
     val token: String = sessionToken ?: randomToken()
-    private val serverSocket = ServerSocket().apply {
-        reuseAddress = true
-        bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), requestedPort), 64)
-    }
+    private val serverSocket: ServerSocket = bindWithFallback(requestedPort)
     val port: Int = serverSocket.localPort
     val baseUrl: String get() = "http://127.0.0.1:$port"
     val manifestUrl: String get() = "$baseUrl/manifest.json"
+    val resumePositions = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     val streamProxy = BoostedStreamProxy(network, budget, registry, prefsProvider)
     val hlsCache = HlsSegmentCache(network, budget, registry, prefsProvider)
@@ -81,6 +79,27 @@ class LocalBoostServer(
 
     init {
         executor.execute { acceptLoop() }
+    }
+
+    private fun bindWithFallback(requestedPort: Int): ServerSocket {
+        if (requestedPort == 0) {
+            return ServerSocket().apply {
+                reuseAddress = true
+                bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 64)
+            }
+        }
+        var lastErr: IOException? = null
+        for (candidate in requestedPort..(requestedPort + 10)) {
+            try {
+                return ServerSocket().apply {
+                    reuseAddress = true
+                    bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), candidate), 64)
+                }
+            } catch (e: IOException) {
+                lastErr = e
+            }
+        }
+        throw lastErr ?: IOException("No free loopback port near $requestedPort")
     }
 
     private fun acceptLoop() {
@@ -241,6 +260,7 @@ class LocalBoostServer(
             val end = parsedRange?.second ?: (total - 1L)
             val len = end - start + 1L
             val isPartial = parsedRange != null
+            if (start > 0L) resumePositions[probe.finalUrl] = start
 
             writeResponseHeaders(
                 out = out,
@@ -302,6 +322,7 @@ class LocalBoostServer(
         reqHeaders: Map<String, String>,
         query: Map<String, List<String>>,
     ) {
+        runCatching { socket.soTimeout = 90_000 }
         val magnet = query["magnet"]?.firstOrNull()
         val ih = query["ih"]?.firstOrNull()
         val fileIdxParam = query["file"]?.firstOrNull()?.toIntOrNull()
@@ -314,7 +335,7 @@ class LocalBoostServer(
             else -> return sendText(out, 400, "Bad Request", "text/plain", "Missing magnet or ih")
         }
 
-        val meta = session.awaitMetadata(timeoutMs = 45_000L)
+        val meta = session.awaitMetadata(timeoutMs = 60_000L)
             ?: return sendText(out, 504, "Gateway Timeout", "text/plain", "Timed out fetching torrent metadata")
 
         val fileIdx = fileIdxParam?.takeIf { it in meta.files.indices } ?: session.pickDefaultVideoFileIndex()
@@ -330,6 +351,7 @@ class LocalBoostServer(
         val end = parsedRange?.second ?: (file.length - 1L).coerceAtLeast(0L)
         val len = (end - start + 1L).coerceAtLeast(0L)
         val isPartial = parsedRange != null
+        if (start > 0L) resumePositions["torrent:${ih ?: magnet}:$fileIdx"] = start
 
         writeResponseHeaders(
             out = out,

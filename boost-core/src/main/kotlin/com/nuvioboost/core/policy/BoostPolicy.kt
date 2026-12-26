@@ -37,6 +37,31 @@ data class BoostPrefs(
     val autoCleanTorrentCache: Boolean = true,
     /** Size cap for streamed torrent cache in decimal GB (0 = unlimited). */
     val maxTorrentCacheGb: Int = 5,
+    /** Mobile aggressiveness percentage (25 = Conservative, 50 = Balanced, 75 = Aggressive). */
+    val mobileSplitRatio: Int = 50,
+    /** Use slim one-line ongoing notification instead of detailed speed/progress layout. */
+    val compactNotification: Boolean = false,
+    /** Use pure black (#000000) AMOLED background instead of dark slate. */
+    val amoledTheme: Boolean = false,
+    /** Pause mobile boost when battery drops below [lowBatteryThresholdPct]%. */
+    val autoPauseLowBattery: Boolean = true,
+    val lowBatteryThresholdPct: Int = 15,
+    /** Pause mobile boost when screen is off and no transfer is active. */
+    val autoPauseScreenOff: Boolean = false,
+    /** Night Owl schedule window (off-peak / unlimited data hours). */
+    val scheduleEnabled: Boolean = false,
+    val scheduleStartHour: Int = 0,
+    val scheduleEndHour: Int = 6,
+    /** Optional DNS-over-HTTPS provider for addon requests ("off", "cloudflare", "quad9"). */
+    val dohProvider: String = "off",
+    /** Self-updater release channel ("stable" or "beta"). */
+    val updateChannel: String = "stable",
+    /** Fire a separate visible notification alert at 80% / 100% of mobile data quota. */
+    val quotaAlert80Enabled: Boolean = true,
+    /** Pre-warm tracker/DHT metadata on Wi-Fi for top torrent streams returned by addons. */
+    val prewarmTorrentMetadata: Boolean = true,
+    /** Last time silent 24h update check completed (epoch ms). */
+    val lastUpdateCheckMs: Long = 0L,
 ) {
     /** Decimal bytes limit; 0 means unlimited. */
     val limitBytes: Long get() = if (limitMb <= 0) 0L else limitMb.toLong() * 1_000_000L
@@ -67,6 +92,9 @@ data class BoostInputs(
     val hot: Boolean = false,
     val chargingOnly: Boolean = false,
     val charging: Boolean = true,
+    val lowBattery: Boolean = false,
+    val screenOffIdle: Boolean = false,
+    val outsideSchedule: Boolean = false,
     val capHit: Boolean = false,
     val userStopped: Boolean = false,
     val engineUp: Boolean = true,
@@ -92,6 +120,9 @@ enum class BoostState(val wireName: String, val label: String) {
     PROXY("proxy", "Paused (Proxy set)"),
     WIFI_ONLY("wifiOnly", "Paused (Wi-Fi only)"),
     CHARGING("charging", "Paused (Not charging)"),
+    LOW_BATTERY("lowBattery", "Paused (Low battery)"),
+    SCREEN_OFF("screenOff", "Paused (Screen off)"),
+    SCHEDULE("schedule", "Paused (Outside schedule)"),
     STOPPED("stopped", "Stopped for current transfer"),
 }
 
@@ -121,9 +152,21 @@ object BoostPolicy {
         i.batterySaver -> BoostState.BATTERY_SAVER
         i.hot -> BoostState.HOT
         i.chargingOnly && !i.charging -> BoostState.CHARGING
+        i.lowBattery -> BoostState.LOW_BATTERY
+        i.outsideSchedule -> BoostState.SCHEDULE
+        i.screenOffIdle -> BoostState.SCREEN_OFF
         i.capHit -> BoostState.LIMIT
         i.userStopped -> BoostState.STOPPED
         else -> null
+    }
+
+    /** True when [hourOfDay] (0..23) falls inside the Night Owl window `[startHour, endHour)` (supports overnight wrap). */
+    fun isWithinSchedule(hourOfDay: Int, startHour: Int, endHour: Int): Boolean {
+        val h = hourOfDay.mod(24)
+        val s = startHour.mod(24)
+        val e = endHour.mod(24)
+        if (s == e) return true
+        return if (s < e) h in s until e else (h >= s || h < e)
     }
 
     /** Whether Android should hold an active cellular network request right now. */

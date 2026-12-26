@@ -66,11 +66,51 @@ class BoostStore(context: Context) {
         }
     }
 
+    fun loadSourceUsage(): Map<String, SourceUsageEntry> {
+        val raw = prefs.getString(KEY_SOURCE_USAGE, null) ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, SourceUsageEntry>>(raw) }.getOrElse { emptyMap() }
+    }
+
+    fun saveSourceUsage(map: Map<String, SourceUsageEntry>) {
+        prefs.edit().putString(KEY_SOURCE_USAGE, json.encodeToString(map)).apply()
+    }
+
+    fun exportBackupJson(): String {
+        val bundle = ConfigBackupBundle(
+            prefs = loadBoostPrefs(),
+            addons = loadUpstreamAddons(),
+            backend = loadBackendConfig(),
+        )
+        return json.encodeToString(bundle)
+    }
+
+    fun importBackupJson(rawJson: String): ConfigBackupBundle {
+        val bundle = json.decodeFromString<ConfigBackupBundle>(rawJson)
+        saveBoostPrefs(bundle.prefs)
+        saveUpstreamAddons(bundle.addons)
+        saveBackendConfig(bundle.backend)
+        return bundle
+    }
+
+    @kotlinx.serialization.Serializable
+    data class SourceUsageEntry(
+        val wifiBytes: Long = 0L,
+        val mobileBytes: Long = 0L,
+    )
+
+    @kotlinx.serialization.Serializable
+    data class ConfigBackupBundle(
+        val prefs: BoostPrefs = BoostPrefs(),
+        val addons: List<UpstreamAddon> = emptyList(),
+        val backend: NuvioBackendConfig = NuvioBackendConfig(),
+    )
+
     companion object {
         private const val KEY_BOOST_PREFS = "boost_prefs_v1"
         private const val KEY_ADDONS = "upstream_addons_v1"
         private const val KEY_BACKEND_CONFIG = "nuvio_backend_config_v1"
         private const val KEY_NUVIO_SESSION = "nuvio_session_v1"
         private const val KEY_ROUTING_BACKUP = "nuvio_routing_backup_v1"
+        private const val KEY_SOURCE_USAGE = "source_usage_v1"
     }
 }

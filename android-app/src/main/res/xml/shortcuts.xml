@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="toggle_boost"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_boost_connected"
+        android:shortcutShortLabel="@string/shortcut_toggle_boost"
+        android:shortcutLongLabel="@string/shortcut_toggle_boost">
+        <intent
+            android:action="com.nuvioboost.SHORTCUT_TOGGLE_BOOST"
+            android:targetPackage="com.nuvioboost.app"
+            android:targetClass="com.nuvioboost.app.ui.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="check_updates"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_boost_connecting"
+        android:shortcutShortLabel="@string/shortcut_check_updates"
+        android:shortcutLongLabel="@string/shortcut_check_updates">
+        <intent
+            android:action="com.nuvioboost.SHORTCUT_CHECK_UPDATES"
+            android:targetPackage="com.nuvioboost.app"
+            android:targetClass="com.nuvioboost.app.ui.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="clean_cache"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_boost_off"
+        android:shortcutShortLabel="@string/shortcut_clean_cache"
+        android:shortcutLongLabel="@string/shortcut_clean_cache">
+        <intent
+            android:action="com.nuvioboost.SHORTCUT_CLEAN_CACHE"
+            android:targetPackage="com.nuvioboost.app"
+            android:targetClass="com.nuvioboost.app.ui.MainActivity" />
+    </shortcut>
+</shortcuts>

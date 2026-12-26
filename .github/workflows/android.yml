@@ -50,21 +50,21 @@ jobs:
         run: gradle :android-app:assembleRelease --no-daemon
 
       - name: Prepare APK name
-        run: cp android-app/build/outputs/apk/release/android-app-release.apk NuvioBoost-v0.6.0.apk
+        run: cp android-app/build/outputs/apk/release/android-app-release.apk NuvioBoost-v0.6.1.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NuvioBoost-v0.6.0-apk
-          path: NuvioBoost-v0.6.0.apk
+          name: NuvioBoost-v0.6.1-apk
+          path: NuvioBoost-v0.6.1.apk
 
-      - name: Attach APK to v0.6.0 release
+      - name: Attach APK to v0.6.1 release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.6.0
-          name: Nuvio Boost v0.6.0
+          tag_name: v0.6.1
+          name: Nuvio Boost v0.6.1
           prerelease: false
-          files: NuvioBoost-v0.6.0.apk
+          files: NuvioBoost-v0.6.1.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

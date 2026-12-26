@@ -6,13 +6,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -36,6 +40,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -44,6 +50,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.nuvioboost.app.BuildConfig
 import com.nuvioboost.app.service.BoostForegroundService
 import com.nuvioboost.app.service.BoostUiSnapshot
 import com.nuvioboost.core.addon.UpstreamAddon
@@ -53,7 +60,9 @@ import com.nuvioboost.core.policy.BoostPolicy
 import com.nuvioboost.core.policy.BoostState
 
 private val BgDark = Color(0xFF090C12)
+private val BgAmoled = Color(0xFF000000)
 private val CardDark = Color(0xFF121722)
+private val CardAmoled = Color(0xFF0A0A0D)
 private val BorderSubtle = Color(0xFF1F2A3A)
 private val AccentGreen = Color(0xFF34D399)
 private val AccentBlue = Color(0xFF38BDF8)
@@ -78,17 +87,20 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
+            val snap by BoostForegroundService.status.collectAsState()
+            val bg = if (snap.prefs.amoledTheme) BgAmoled else BgDark
+            val card = if (snap.prefs.amoledTheme) CardAmoled else CardDark
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = BgDark,
-                    surface = CardDark,
+                    background = bg,
+                    surface = card,
                     primary = AccentGreen,
                     secondary = AccentBlue,
                     onBackground = TextPrimary,
                     onSurface = TextPrimary,
                 ),
             ) {
-                NuvioBoostApp()
+                NuvioBoostApp(bg = bg, card = card, initialTab = tabForShortcut(intent))
             }
         }
     }
@@ -98,7 +110,29 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    private fun tabForShortcut(intent: Intent?): Int = when (intent?.action) {
+        "com.nuvioboost.SHORTCUT_CHECK_UPDATES" -> 3
+        "com.nuvioboost.SHORTCUT_CLEAN_CACHE" -> 2
+        else -> 0
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
+        when (intent?.action) {
+            "com.nuvioboost.SHORTCUT_TOGGLE_BOOST" -> {
+                startService(Intent(this, BoostForegroundService::class.java).setAction(BoostForegroundService.ACTION_TOGGLE_BOOST))
+                Toast.makeText(this, "Toggled Nuvio Boost", Toast.LENGTH_SHORT).show()
+                return
+            }
+            "com.nuvioboost.SHORTCUT_CHECK_UPDATES" -> {
+                BoostForegroundService.instance?.checkForAppUpdate(silent = false)
+                return
+            }
+            "com.nuvioboost.SHORTCUT_CLEAN_CACHE" -> {
+                BoostForegroundService.instance?.clearTorrentCache()
+                Toast.makeText(this, "Cleaning torrent cache…", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
         val url = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.dataString
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -117,14 +151,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun NuvioBoostApp() {
+private fun NuvioBoostApp(bg: Color = BgDark, card: Color = CardDark, initialTab: Int = 0) {
     val snapshot by BoostForegroundService.status.collectAsState()
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(initialTab) }
 
     Scaffold(
-        containerColor = BgDark,
+        containerColor = bg,
         bottomBar = {
-            NavigationBar(containerColor = CardDark, tonalElevation = 0.dp) {
+            NavigationBar(containerColor = card, tonalElevation = 0.dp) {
                 val items = listOf(
                     Triple(0, Icons.Default.Bolt, "Boost"),
                     Triple(1, Icons.Default.Extension, "Addons"),
@@ -135,7 +169,15 @@ private fun NuvioBoostApp() {
                     NavigationBarItem(
                         selected = selectedTab == idx,
                         onClick = { selectedTab = idx },
-                        icon = { Icon(icon, contentDescription = label) },
+                        icon = {
+                            if (idx == 3 && snapshot.updateAvailable) {
+                                BadgedBox(badge = { Badge(containerColor = AccentGreen) }) {
+                                    Icon(icon, contentDescription = label)
+                                }
+                            } else {
+                                Icon(icon, contentDescription = label)
+                            }
+                        },
                         label = { Text(label, fontSize = 11.sp, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = AccentGreen,
@@ -151,7 +193,7 @@ private fun NuvioBoostApp() {
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when (selectedTab) {
-                0 -> DashboardTab(snapshot)
+                0 -> DashboardTab(snapshot, onOpenUpdates = { selectedTab = 3 })
                 1 -> AddonsAndSyncTab(snapshot)
                 2 -> DownloadsTab(snapshot)
                 3 -> SettingsTab(snapshot)
@@ -191,11 +233,11 @@ private fun StatusPill(text: String, color: Color) {
 }
 
 @Composable
-private fun DashboardTab(s: BoostUiSnapshot) {
+private fun DashboardTab(s: BoostUiSnapshot, onOpenUpdates: () -> Unit = {}) {
     val ctx = LocalContext.current
     val badgeColor = when (s.boostState) {
         BoostState.BOOSTING -> AccentGreen
-        BoostState.WAITING, BoostState.IDLE -> AccentBlue
+        BoostState.WAITING, BoostState.IDLE -> WarnAmber
         BoostState.OFF -> TextMuted
         else -> WarnAmber
     }
@@ -213,9 +255,51 @@ private fun DashboardTab(s: BoostUiSnapshot) {
             ) {
                 Column {
                     Text("Nuvio Boost", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("Wi-Fi + Mobile Data Engine · v0.5", fontSize = 12.sp, color = TextMuted)
+                    Text(
+                        "Wi-Fi + Mobile Data · v${BuildConfig.VERSION_NAME} · ${s.batteryLevelPct}%" +
+                            if (s.isHot) " · Warm" else "",
+                        fontSize = 12.sp,
+                        color = if (s.isHot) WarnAmber else TextMuted,
+                    )
                 }
                 StatusPill(s.boostState.label, badgeColor)
+            }
+        }
+
+        if (s.updateAvailable && s.latestRelease != null) {
+            item {
+                Surface(
+                    color = AccentGreen.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, AccentGreen.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Update available: ${s.latestRelease.tagName}",
+                            color = AccentGreen,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                        )
+                        TextButton(onClick = onOpenUpdates) {
+                            Text("Update", color = AccentGreen, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (s.streamDiagnostics.isNotBlank()) {
+            item {
+                BoostCard {
+                    Text("Live Stream Diagnostics", color = AccentBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(s.streamDiagnostics, color = TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                }
             }
         }
 
@@ -288,6 +372,64 @@ private fun DashboardTab(s: BoostUiSnapshot) {
                         Text("Mobile Data", color = TextMuted, fontSize = 11.sp)
                         Text(BoostPolicy.formatSpeed(s.mobileBps), color = AccentGreen, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+        }
+
+        // 60s real-time stacked Wi-Fi + Mobile speed sparkline + one-tap dual network speed test
+        item {
+            BoostCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Throughput (60s)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    OutlinedButton(
+                        onClick = { BoostForegroundService.instance?.runDualNetworkSpeedTest() },
+                        enabled = !s.speedTestBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Text(if (s.speedTestBusy) "Testing…" else "Test Dual Network", fontSize = 11.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                val samples = s.speedHistory
+                val maxBps = (samples.maxOfOrNull { it.first + it.second } ?: 0L).coerceAtLeast(1_000_000L)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(BgDark),
+                ) {
+                    if (samples.isNotEmpty()) {
+                        val barW = size.width / 60f
+                        val startIdx = (60 - samples.size).coerceAtLeast(0)
+                        samples.forEachIndexed { idx, (wifi, mob) ->
+                            val x = (startIdx + idx) * barW
+                            val wifiH = (wifi.toFloat() / maxBps.toFloat()) * size.height
+                            val mobH = (mob.toFloat() / maxBps.toFloat()) * size.height
+                            if (wifiH > 0f) {
+                                drawRect(
+                                    color = AccentBlue,
+                                    topLeft = Offset(x, size.height - wifiH),
+                                    size = Size((barW - 1f).coerceAtLeast(1f), wifiH),
+                                )
+                            }
+                            if (mobH > 0f) {
+                                drawRect(
+                                    color = AccentGreen,
+                                    topLeft = Offset(x, size.height - wifiH - mobH),
+                                    size = Size((barW - 1f).coerceAtLeast(1f), mobH),
+                                )
+                            }
+                        }
+                    }
+                }
+                s.speedTestResult?.let { res ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(res, color = AccentGreen, fontSize = 11.sp)
                 }
             }
         }
@@ -838,8 +980,44 @@ private fun DownloadsTab(s: BoostUiSnapshot) {
 
 @Composable
 private fun SettingsTab(s: BoostUiSnapshot) {
+    val ctx = LocalContext.current
     val prefs = s.prefs
     var limitInput by remember(prefs.limitMb) { mutableStateOf(prefs.limitMb.toString()) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
+    var showLogs by remember { mutableStateOf(false) }
+
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            containerColor = CardDark,
+            title = { Text("Restore Config JSON", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                OutlinedTextField(
+                    value = importText,
+                    onValueChange = { importText = it },
+                    label = { Text("Paste exported JSON") },
+                    modifier = Modifier.fillMaxWidth().height(160.dp),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val ok = BoostForegroundService.instance?.importConfigJson(importText.trim()) == true
+                        Toast.makeText(ctx, if (ok) "Config restored" else "Invalid JSON", Toast.LENGTH_SHORT).show()
+                        if (ok) {
+                            showImportDialog = false
+                            importText = ""
+                        }
+                    },
+                    enabled = importText.isNotBlank(),
+                ) { Text("Restore") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -847,6 +1025,89 @@ private fun SettingsTab(s: BoostUiSnapshot) {
     ) {
         item { Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary) }
 
+        // App Self-Updater (Check -> Download -> SHA-256 Verify -> Install + Rollback + Channel)
+        item {
+            BoostCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("App Updates", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text("Installed: v${BuildConfig.VERSION_NAME}", color = TextMuted, fontSize = 12.sp)
+                    }
+                    if (s.updateAvailable) {
+                        StatusPill("Update!", AccentGreen)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("stable" to "Stable", "beta" to "Beta").forEach { (ch, label) ->
+                        FilterChip(
+                            selected = prefs.updateChannel == ch,
+                            onClick = { BoostForegroundService.instance?.updatePrefs(prefs.copy(updateChannel = ch)) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                s.updateStatus?.let { msg ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(msg, color = if (s.updateAvailable) AccentGreen else TextMuted, fontSize = 12.sp)
+                }
+                s.updateDownloadProgress?.let { p ->
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { p },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = AccentGreen,
+                        trackColor = BorderSubtle,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { BoostForegroundService.instance?.checkForAppUpdate(silent = false) },
+                        enabled = !s.updateBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (s.updateBusy) "Checking…" else "Check Updates", fontSize = 12.sp) }
+
+                    val latest = s.latestRelease
+                    if (s.downloadedUpdatePath != null) {
+                        Button(
+                            onClick = {
+                                val ok = BoostForegroundService.instance?.installDownloadedUpdate(ctx) == true
+                                if (!ok && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    runCatching {
+                                        ctx.startActivity(
+                                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")),
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Install APK", fontSize = 12.sp) }
+                    } else if (latest != null && s.updateAvailable) {
+                        Button(
+                            onClick = { BoostForegroundService.instance?.downloadAppUpdate(latest) },
+                            enabled = !s.updateBusy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Download ${latest.tagName}", fontSize = 12.sp) }
+                    }
+                }
+                s.previousRelease?.let { prev ->
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = { BoostForegroundService.instance?.downloadAppUpdate(prev) },
+                        enabled = !s.updateBusy,
+                    ) {
+                        Text("Rollback to ${prev.tagName}", fontSize = 11.sp, color = TextMuted)
+                    }
+                }
+            }
+        }
+
+        // Data Limit & Quota
         item {
             BoostCard {
                 Text("Mobile Data Limit (MB, 0 = unlimited)", color = TextPrimary, fontWeight = FontWeight.SemiBold)
@@ -881,23 +1142,145 @@ private fun SettingsTab(s: BoostUiSnapshot) {
             }
         }
 
+        // Battery Optimization Exemption
+        item {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val ignoring = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+            BoostCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Background Reliability", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (ignoring) "Battery optimization disabled (recommended)"
+                            else "Allow unrestricted background running so Boost isn't killed mid-stream",
+                            color = if (ignoring) AccentGreen else TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    if (!ignoring) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(
+                                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            Uri.parse("package:${ctx.packageName}"),
+                                        ),
+                                    )
+                                }
+                            },
+                        ) { Text("Allow", fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+
+        // Dynamic Split Ratio & DoH
+        item {
+            BoostCard {
+                Text("Mobile Split Ratio: ${prefs.mobileSplitRatio}%", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(25 to "25% Save", 50 to "50% Balanced", 75 to "75% Fast").forEach { (ratio, label) ->
+                        FilterChip(
+                            selected = prefs.mobileSplitRatio == ratio,
+                            onClick = { BoostForegroundService.instance?.updatePrefs(prefs.copy(mobileSplitRatio = ratio)) },
+                            label = { Text(label, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("DNS-over-HTTPS (Addon Requests)", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("off" to "System", "cloudflare" to "Cloudflare", "quad9" to "Quad9").forEach { (id, label) ->
+                        FilterChip(
+                            selected = prefs.dohProvider == id,
+                            onClick = { BoostForegroundService.instance?.updatePrefs(prefs.copy(dohProvider = id)) },
+                            label = { Text(label, fontSize = 11.sp) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Night Owl Schedule
+        item {
+            BoostCard {
+                ToggleRow(
+                    "Night Owl schedule window",
+                    "Only allow mobile Boost between ${prefs.scheduleStartHour}:00 and ${prefs.scheduleEndHour}:00",
+                    prefs.scheduleEnabled,
+                ) {
+                    BoostForegroundService.instance?.updatePrefs(prefs.copy(scheduleEnabled = it))
+                }
+                if (prefs.scheduleEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(Triple(0, 6, "00–06"), Triple(23, 7, "23–07"), Triple(1, 8, "01–08")).forEach { (st, en, label) ->
+                            FilterChip(
+                                selected = prefs.scheduleStartHour == st && prefs.scheduleEndHour == en,
+                                onClick = {
+                                    BoostForegroundService.instance?.updatePrefs(
+                                        prefs.copy(scheduleStartHour = st, scheduleEndHour = en),
+                                    )
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Safety & UI Toggles
         item {
             BoostCard {
                 ToggleRow(
                     "Auto-route Nuvio addons",
                     "Pause stream addons in Nuvio when Boost is ON (keeping catalogs/meta active) and restore when OFF",
                     prefs.autoRouteNuvioAddons,
-                ) {
-                    BoostForegroundService.instance?.updatePrefs(prefs.copy(autoRouteNuvioAddons = it))
-                }
+                ) { BoostForegroundService.instance?.updatePrefs(prefs.copy(autoRouteNuvioAddons = it)) }
                 HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
                 ToggleRow(
                     "Auto-clean torrent cache on stop",
-                    "Automatically delete temporary streamed torrent files when the service stops",
+                    "Delete temporary streamed torrent files when service stops",
                     prefs.autoCleanTorrentCache,
-                ) {
-                    BoostForegroundService.instance?.updatePrefs(prefs.copy(autoCleanTorrentCache = it))
-                }
+                ) { BoostForegroundService.instance?.updatePrefs(prefs.copy(autoCleanTorrentCache = it)) }
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow(
+                    "Compact notification mode",
+                    "Use a slim one-line notification instead of the expanded view",
+                    prefs.compactNotification,
+                ) { BoostForegroundService.instance?.updatePrefs(prefs.copy(compactNotification = it)) }
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow(
+                    "AMOLED pure black theme",
+                    "Use #000000 background for OLED battery savings",
+                    prefs.amoledTheme,
+                ) { BoostForegroundService.instance?.updatePrefs(prefs.copy(amoledTheme = it)) }
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow(
+                    "Auto-pause on low battery (<15%)",
+                    "Pause mobile radio when battery drops below 15% and not charging",
+                    prefs.autoPauseLowBattery,
+                ) { BoostForegroundService.instance?.updatePrefs(prefs.copy(autoPauseLowBattery = it)) }
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow(
+                    "Auto-pause when screen off (idle)",
+                    "Drop cellular when screen is off and no transfer is active",
+                    prefs.autoPauseScreenOff,
+                ) { BoostForegroundService.instance?.updatePrefs(prefs.copy(autoPauseScreenOff = it)) }
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow(
+                    "Quota alerts (80% / 100%)",
+                    "Show a warning notification before hitting your mobile cap",
+                    prefs.quotaAlert80Enabled,
+                ) { BoostForegroundService.instance?.updatePrefs(prefs.copy(quotaAlert80Enabled = it)) }
                 HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
                 ToggleRow("Charging only", "Pause mobile Boost while on battery", prefs.chargingOnly) {
                     BoostForegroundService.instance?.updatePrefs(prefs.copy(chargingOnly = it))
@@ -911,12 +1294,11 @@ private fun SettingsTab(s: BoostUiSnapshot) {
                     "Boost authenticated / debrid links",
                     "Warning: dual IPs on debrid or signed links can cause HTTP 403 or account bans",
                     prefs.allowAuthenticatedOrDebrid,
-                ) {
-                    BoostForegroundService.instance?.updatePrefs(prefs.copy(allowAuthenticatedOrDebrid = it))
-                }
+                ) { BoostForegroundService.instance?.updatePrefs(prefs.copy(allowAuthenticatedOrDebrid = it)) }
             }
         }
 
+        // Tuning Sliders
         item {
             BoostCard {
                 Text("Parallel HTTP Parts: ${prefs.httpParts}", color = TextPrimary, fontWeight = FontWeight.Medium)
@@ -937,6 +1319,7 @@ private fun SettingsTab(s: BoostUiSnapshot) {
             }
         }
 
+        // Torrent Cache Limit
         item {
             BoostCard {
                 Text("Torrent Cache Limit (LRU auto-evict)", color = TextPrimary, fontWeight = FontWeight.SemiBold)
@@ -958,6 +1341,55 @@ private fun SettingsTab(s: BoostUiSnapshot) {
                             label = { Text(label) },
                         )
                     }
+                }
+            }
+        }
+
+        // Backup & Restore + Debug Logs
+        item {
+            BoostCard {
+                Text("Backup & Diagnostics", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val json = BoostForegroundService.instance?.exportConfigJson().orEmpty()
+                            if (json.isNotBlank()) copyText(ctx, json, "Config JSON copied")
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Export JSON", fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = { showImportDialog = true },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Import JSON", fontSize = 12.sp) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val report = BoostForegroundService.instance?.exportSanitizedDebugReport().orEmpty()
+                            if (report.isNotBlank()) copyText(ctx, report, "Sanitized debug report copied")
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Copy Debug Log", fontSize = 12.sp) }
+                    TextButton(onClick = { showLogs = !showLogs }) {
+                        Text(if (showLogs) "Hide Logs" else "View Logs", fontSize = 12.sp)
+                    }
+                }
+                if (showLogs) {
+                    Spacer(Modifier.height(6.dp))
+                    val text = s.debugLogs.takeLast(25).joinToString("\n").ifBlank { "No logs yet." }
+                    Text(
+                        text,
+                        color = TextMuted,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BgDark)
+                            .padding(8.dp),
+                    )
                 }
             }
         }

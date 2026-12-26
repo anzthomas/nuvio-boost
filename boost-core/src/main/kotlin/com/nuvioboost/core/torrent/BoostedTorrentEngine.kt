@@ -154,6 +154,13 @@ class BoostedTorrentEngine(
 
     fun listSnapshots(): List<TorrentStatusSnapshot> = sessions.values.map { it.snapshot() }
 
+    /** Concise live diagnostics for the Boost tab when streaming a torrent. */
+    fun streamDiagnostics(): String {
+        val active = sessions.values.firstOrNull { !it.snapshot().state.equals("finished", ignoreCase = true) }
+            ?: return ""
+        return "${active.snapshot().name}: ${active.streamDiagnostics()}"
+    }
+
     fun remove(infoHashHex: String) {
         val key = infoHashHex.lowercase()
         sessions.remove(key)?.close()
@@ -280,9 +287,11 @@ class BoostedTorrentEngine(
         private val candidatePeers = ConcurrentLinkedQueue<InetSocketAddress>()
         private val knownPeerKeys = ConcurrentHashMap.newKeySet<String>()
 
-        // Streaming cursor priority (updated whenever Nuvio reads/seeks)
+        // Streaming cursor priority (concurrent active readers prevent ExoPlayer range probes from thrashing)
         @Volatile private var streamFileIdx: Int = -1
         @Volatile private var streamPriorityPiece: Int = 0
+        private val activeReaders = ConcurrentHashMap<Long, Int>()
+        private val readerIdSeq = AtomicLong(0L)
 
         private val wifiPeersLive = AtomicInteger(0)
         private val mobilePeersLive = AtomicInteger(0)
@@ -388,26 +397,39 @@ class BoostedTorrentEngine(
             if (start > clampedEnd || start < 0L) return
 
             streamFileIdx = fileIndex
-            var pos = start
-            while (pos <= clampedEnd && !closed && isClientAlive()) {
-                val absPos = file.offset + pos
-                val pieceIdx = (absPos / meta.pieceLength).toInt()
-                val inPieceOffset = (absPos % meta.pieceLength).toInt()
-                val pieceLen = meta.pieceLengthOf(pieceIdx)
-                val toRead = minOf((pieceLen - inPieceOffset).toLong(), clampedEnd - pos + 1L).toInt()
-                streamPriorityPiece = pieceIdx
+            val readerId = readerIdSeq.incrementAndGet()
+            try {
+                var pos = start
+                while (pos <= clampedEnd && !closed && isClientAlive()) {
+                    val absPos = file.offset + pos
+                    val pieceIdx = (absPos / meta.pieceLength).toInt()
+                    val inPieceOffset = (absPos % meta.pieceLength).toInt()
+                    val pieceLen = meta.pieceLengthOf(pieceIdx)
+                    val toRead = minOf((pieceLen - inPieceOffset).toLong(), clampedEnd - pos + 1L).toInt()
+                    streamPriorityPiece = pieceIdx
+                    activeReaders[readerId] = pieceIdx
 
-                awaitPiece(pieceIdx, isClientAlive)
-                if (!isClientAlive() || closed) return
+                    awaitPiece(pieceIdx, isClientAlive)
+                    if (!isClientAlive() || closed) return
 
-                val buf = ByteArray(toRead)
-                synchronized(storageLock) {
-                    readAbsoluteLocked(meta, absPos, buf)
+                    val buf = ByteArray(toRead)
+                    synchronized(storageLock) {
+                        readAbsoluteLocked(meta, absPos, buf)
+                    }
+                    out.write(buf)
+                    out.flush()
+                    pos += toRead
                 }
-                out.write(buf)
-                out.flush()
-                pos += toRead
+            } finally {
+                activeReaders.remove(readerId)
             }
+        }
+
+        fun streamDiagnostics(): String {
+            val meta = info ?: return "Fetching metadata · Wi-Fi peers: ${wifiPeersLive.get()} · Mobile peers: ${mobilePeersLive.get()}"
+            val waiting = activeReaders.values.distinct().sorted()
+            val waitText = if (waiting.isNotEmpty()) "Waiting piece ${waiting.joinToString(",")}" else "Idle"
+            return "$waitText / ${meta.pieceCount} · Wi-Fi: ${wifiPeersLive.get()} · Mobile: ${mobilePeersLive.get()}"
         }
 
         private fun awaitPiece(pieceIdx: Int, isClientAlive: () -> Boolean) {
@@ -794,17 +816,26 @@ class BoostedTorrentEngine(
 
         private fun pickNextPiece(meta: TorrentInfo, peerPieces: BitSet): Int {
             val now = System.currentTimeMillis()
-            // 1. Streaming priority: head + tail + sliding window at playback cursor
             val targetFile = if (streamFileIdx in meta.files.indices) streamFileIdx else pickDefaultVideoFileIndex()
             val fileRange = meta.pieceRangeForFile(targetFile)
             val cursor = streamPriorityPiece.coerceIn(fileRange.first, maxOf(fileRange.first, fileRange.last))
+            val readerHeads = activeReaders.values.distinct().filter { it in 0 until meta.pieceCount }
+            val urgentSet = readerHeads.toSet()
 
             val preferredOrder = sequence {
-                for (p in cursor..minOf(cursor + 8, fileRange.last)) yield(p)
+                // 1. All active ExoPlayer reader heads first (prevents concurrent range probes from thrashing).
+                for (head in readerHeads) yield(head)
+                // 2. Fast-start container header/footer pieces (first 4 + last 2 for MP4 moov / MKV Cues).
                 if (fileRange.first <= fileRange.last) {
-                    yield(fileRange.first)
-                    yield(fileRange.last)
+                    for (p in fileRange.first..minOf(fileRange.first + 3, fileRange.last)) yield(p)
+                    for (p in maxOf(fileRange.first, fileRange.last - 1)..fileRange.last) yield(p)
                 }
+                // 3. Sliding prefetch windows ahead of every active reader + main cursor.
+                for (head in readerHeads) {
+                    for (p in (head + 1)..minOf(head + 8, fileRange.last)) yield(p)
+                }
+                for (p in cursor..minOf(cursor + 8, fileRange.last)) yield(p)
+                // 4. Remaining file pieces, then rest of torrent.
                 for (p in fileRange.first..fileRange.last) yield(p)
                 for (p in 0 until meta.pieceCount) yield(p)
             }
@@ -814,7 +845,8 @@ class BoostedTorrentEngine(
                     if (idx < 0 || idx >= meta.pieceCount) continue
                     if (havePieces.get(idx) || !peerPieces.get(idx)) continue
                     val assigned = inFlightPieces[idx]
-                    if (assigned == null || now - assigned > 20_000L) {
+                    val staleTimeout = if (idx in urgentSet) 8_000L else 20_000L
+                    if (assigned == null || now - assigned > staleTimeout) {
                         inFlightPieces[idx] = now
                         return idx
                     }

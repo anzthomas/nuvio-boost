@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nuvio Boost</string>
+    <string name="shortcut_toggle_boost">Toggle Boost</string>
+    <string name="shortcut_check_updates">Check Updates</string>
+    <string name="shortcut_clean_cache">Clean Cache</string>
+</resources>

@@ -211,6 +211,16 @@ class BoostStore(context: Context) {
         val backend: NuvioBackendConfig = NuvioBackendConfig(),
     )
 
+    fun getOrCreateProxyToken(): String {
+        val existing = prefs.getString(KEY_PROXY_TOKEN, null)
+        if (!existing.isNullOrBlank() && existing.length >= 16) return existing
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        val fresh = bytes.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(KEY_PROXY_TOKEN, fresh).apply()
+        return fresh
+    }
+
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "nuvio_boost_session_aes256"
@@ -221,5 +231,6 @@ class BoostStore(context: Context) {
         private const val KEY_NUVIO_SESSION_ENC = "nuvio_session_enc_v1"
         private const val KEY_ROUTING_BACKUP = "nuvio_routing_backup_v1"
         private const val KEY_SOURCE_USAGE = "source_usage_v1"
+        private const val KEY_PROXY_TOKEN = "proxy_session_token_v1"
     }
 }

@@ -556,22 +556,28 @@ class BoostedTorrentEngine(
                 if (!paused && !isComplete()) {
                     val isPriv = info?.isPrivate == true
                     val left = (info?.totalLength ?: 1L) - downloadedVerifiedBytes.get()
-                    val found = trackerClient.announceAll(
+
+                    // Run BEP-05 DHT concurrently with trackers so slow/blocked trackers never delay DHT peers.
+                    if (!isPriv) {
+                        executor.execute {
+                            val dhtPeers = runCatching { dhtClient.findPeers(infoHash, maxQueries = 16, timeoutMs = 4_000L) }
+                                .getOrElse { emptySet() }
+                            if (dhtPeers.isNotEmpty()) {
+                                addCandidatePeers(dhtPeers)
+                                com.nuvioboost.core.diagnostics.BoostLogBuffer.add("DHT", "Found ${dhtPeers.size} peer(s)")
+                            }
+                        }
+                    }
+
+                    trackerClient.announceAll(
                         trackers = trackers,
                         infoHash = infoHash,
                         peerId = peerId,
                         port = 6881,
                         left = left,
                         isPrivate = isPriv,
+                        onPeersFound = { addCandidatePeers(it) },
                     )
-                    addCandidatePeers(found)
-
-                    // BEP-05 DHT discovery for trackerless/public magnets (strictly disabled on private torrents).
-                    if (!isPriv) {
-                        val dhtPeers = runCatching { dhtClient.findPeers(infoHash, maxQueries = 16, timeoutMs = 4_000L) }
-                            .getOrElse { emptySet() }
-                        addCandidatePeers(dhtPeers)
-                    }
                 }
                 try {
                     Thread.sleep(30_000L)

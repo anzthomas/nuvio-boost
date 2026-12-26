@@ -208,6 +208,7 @@ class BoostForegroundService : Service() {
             upstreamProvider = { cachedUpstreams },
             prefsProvider = { cachedPrefs },
             boostStateProvider = { controller.state.wireName },
+            sessionToken = store.getOrCreateProxyToken(),
         )
         BoostLogBuffer.add("SVC", "Started v${BuildConfig.VERSION_NAME} on ${server.baseUrl}")
 

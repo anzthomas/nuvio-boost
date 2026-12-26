@@ -1,5 +1,6 @@
 package com.nuvioboost.core.torrent
 
+import com.nuvioboost.core.diagnostics.BoostLogBuffer
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -10,16 +11,20 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.ByteBuffer
 import java.security.SecureRandom
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Announces to HTTP/HTTPS trackers and UDP trackers (BEP-15) to discover peers.
+ * Announces to HTTP/HTTPS trackers and UDP trackers (BEP-15) IN PARALLEL to discover peers quickly.
+ * Streams peers to [onPeersFound] as soon as each tracker responds so playback does not stall
+ * waiting for slow/blocked trackers to time out.
  * Always runs over the default (Wi-Fi) network to avoid wasting mobile quota on tracker chatter.
  */
 class TrackerClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
         .build(),
 ) {
     private val rng = SecureRandom()
@@ -31,22 +36,44 @@ class TrackerClient(
         port: Int,
         left: Long,
         isPrivate: Boolean,
+        onPeersFound: (List<InetSocketAddress>) -> Unit = {},
     ): Set<InetSocketAddress> {
         val list = if (isPrivate) trackers.take(1) else trackers.ifEmpty { TorrentMetadataParser.DEFAULT_PUBLIC_TRACKERS }
-        val peers = linkedSetOf<InetSocketAddress>()
-        list.take(12).forEach { url ->
-            val found = runCatching {
-                when {
-                    url.startsWith("http://", true) || url.startsWith("https://", true) ->
-                        announceHttp(url, infoHash, peerId, port, left)
-                    url.startsWith("udp://", true) ->
-                        announceUdp(url, infoHash, peerId, port, left)
-                    else -> emptyList()
-                }
-            }.getOrElse { emptyList() }
-            peers.addAll(found)
+        val selected = list.take(12)
+        if (selected.isEmpty()) return emptySet()
+
+        val peers = java.util.Collections.synchronizedSet(linkedSetOf<InetSocketAddress>())
+        val pool = Executors.newFixedThreadPool(selected.size.coerceIn(1, 8)) { r ->
+            Thread(r, "nuvio-tracker").apply { isDaemon = true }
         }
-        return peers
+        try {
+            val futures = selected.map { url ->
+                pool.submit {
+                    val found = runCatching {
+                        when {
+                            url.startsWith("http://", true) || url.startsWith("https://", true) ->
+                                announceHttp(url, infoHash, peerId, port, left)
+                            url.startsWith("udp://", true) ->
+                                announceUdp(url, infoHash, peerId, port, left)
+                            else -> emptyList()
+                        }
+                    }.getOrElse { emptyList() }
+                    if (found.isNotEmpty()) {
+                        peers.addAll(found)
+                        runCatching { onPeersFound(found) }
+                    }
+                }
+            }
+            val deadline = System.currentTimeMillis() + 6_500L
+            for (f in futures) {
+                val rem = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+                runCatching { f.get(rem, TimeUnit.MILLISECONDS) }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+        BoostLogBuffer.add("TRACKER", "Announced ${selected.size} tracker(s) -> ${peers.size} peer(s)")
+        return peers.toSet()
     }
 
     private fun announceHttp(
@@ -66,7 +93,7 @@ class TrackerClient(
             append("&uploaded=0&downloaded=0&left=").append(left.coerceAtLeast(0L))
             append("&compact=1&numwant=50&event=started")
         }
-        val req = Request.Builder().url(url).header("User-Agent", "NuvioBoost/0.1").build()
+        val req = Request.Builder().url(url).header("User-Agent", "NuvioBoost/0.6.5").build()
         httpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw IOException("Tracker HTTP ${res.code}")
             val bytes = res.body?.bytes() ?: return emptyList()
@@ -89,7 +116,7 @@ class TrackerClient(
         val addr = InetAddress.getByName(host)
 
         DatagramSocket().use { socket ->
-            socket.soTimeout = 4000
+            socket.soTimeout = 2_500
             // 1. BEP-15 Connect
             val tx1 = rng.nextInt()
             val connectBuf = ByteBuffer.allocate(16)
@@ -160,7 +187,7 @@ class TrackerClient(
             while (i + 6 <= bytes.size) {
                 val ipBytes = bytes.copyOfRange(i, i + 4)
                 val port = ((bytes[i + 4].toInt() and 0xFF) shl 8) or (bytes[i + 5].toInt() and 0xFF)
-                if (port > 0) {
+                if (port in 1..65535) {
                     runCatching {
                         out.add(InetSocketAddress(InetAddress.getByAddress(ipBytes), port))
                     }
@@ -170,15 +197,14 @@ class TrackerClient(
             return out
         }
 
-        fun percentEncodeRaw(bytes: ByteArray): String = buildString(bytes.size * 3) {
+        private fun percentEncodeRaw(bytes: ByteArray): String = buildString {
             bytes.forEach { b ->
                 val v = b.toInt() and 0xFF
-                val c = v.toChar()
-                if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '_' || c == '.' || c == '~') {
-                    append(c)
-                } else {
-                    append("%%%02X".format(v))
-                }
+                val isUnreserved = (v in 'a'.code..'z'.code) ||
+                    (v in 'A'.code..'Z'.code) ||
+                    (v in '0'.code..'9'.code) ||
+                    v == '-'.code || v == '.'.code || v == '_'.code || v == '~'.code
+                if (isUnreserved) append(v.toChar()) else append("%%%02X".format(v))
             }
         }
     }

@@ -52,29 +52,32 @@ jobs:
       - name: Prepare APK and SHA-256
         id: pkg
         run: |
-          cp android-app/build/outputs/apk/release/android-app-release.apk NuvioBoost-v0.6.4.apk
-          HASH=$(sha256sum NuvioBoost-v0.6.4.apk | awk '{print $1}')
+          cp android-app/build/outputs/apk/release/android-app-release.apk NuvioBoost-v0.6.5.apk
+          HASH=$(sha256sum NuvioBoost-v0.6.5.apk | awk '{print $1}')
           echo "sha256=$HASH" >> "$GITHUB_OUTPUT"
           echo "SHA-256: $HASH"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NuvioBoost-v0.6.4-apk
-          path: NuvioBoost-v0.6.4.apk
+          name: NuvioBoost-v0.6.5-apk
+          path: NuvioBoost-v0.6.5.apk
 
-      - name: Attach APK to v0.6.4 release
+      - name: Attach APK to v0.6.5 release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.6.4
-          name: Nuvio Boost v0.6.4
+          tag_name: v0.6.5
+          name: Nuvio Boost v0.6.5
           prerelease: false
           body: |
-            Updater fix release:
-            - Added `canRequestPackageInstalls()` check and `getPackageArchiveInfo()` APK validation before launching the installer.
-            - Added **Download via Browser (GitHub)** fallback button in Settings → App Updates.
+            Critical playback fix release:
+            - Parallelized `TrackerClient` announces with streaming `onPeersFound` callback (peers connect in `<1s` instead of waiting up to `120s` for blocked trackers).
+            - Run BEP-05 DHT concurrently with trackers (still disabled on private torrents).
+            - Replaced `java.net.URI` with OkHttp `toHttpUrlOrNull()` in proxy SSRF check so URLs with spaces/special chars don't fail with HTTP 403.
+            - Persisted proxy session `token` across service restarts so cached stream URLs stay valid.
+            - Added 4xx/5xx proxy and DHT/tracker logging to the in-app log viewer.
             - SHA-256: `${{ steps.pkg.outputs.sha256 }}`
-          files: NuvioBoost-v0.6.4.apk
+          files: NuvioBoost-v0.6.5.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

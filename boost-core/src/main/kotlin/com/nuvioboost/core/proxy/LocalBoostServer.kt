@@ -18,6 +18,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
@@ -460,10 +461,11 @@ class LocalBoostServer(
     }
 
     private fun isAllowedProxyUrl(rawUrl: String): Boolean {
-        val uri = runCatching { java.net.URI(rawUrl.trim()) }.getOrNull() ?: return false
-        val scheme = uri.scheme?.lowercase() ?: return false
+        val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false
+        val scheme = parsed.scheme.lowercase()
         if (scheme != "http" && scheme != "https") return false
-        val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
+        val host = parsed.host
+        if (host.isBlank()) return false
         // Relax loopback only when JVM tests explicitly allow loopback on the provider.
         val allowLoopback = runCatching {
             network.isAllowedMobileAddress(InetAddress.getLoopbackAddress())
@@ -508,6 +510,9 @@ class LocalBoostServer(
     }
 
     private fun sendText(out: OutputStream, code: Int, reason: String, contentType: String, body: String) {
+        if (code >= 400) {
+            com.nuvioboost.core.diagnostics.BoostLogBuffer.add("PROXY", "HTTP $code: $body")
+        }
         val bytes = body.toByteArray(Charsets.UTF_8)
         writeResponseHeaders(
             out = out,

@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" width="900" height="300" role="img" aria-label="Nuvio Boost dual-network bonding: Wi-Fi and Mobile Data flow through local 127.0.0.1:8765 proxy to Nuvio ExoPlayer">
+  <title>Nuvio Boost Overview</title>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      @keyframes flowDash {
+        from { stroke-dashoffset: 36; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes pulseDot {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.4; }
+      }
+      .flow-blue { stroke-dasharray: 6 6; animation: flowDash 1.1s linear infinite; }
+      .flow-green { stroke-dasharray: 6 6; animation: flowDash 1.1s linear infinite; }
+      .pulse { animation: pulseDot 2.2s ease-in-out infinite; }
+    </style>
+    <linearGradient id="bgLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="55%" stop-color="#f1f5f9"/>
+      <stop offset="100%" stop-color="#eef2f7"/>
+    </linearGradient>
+    <radialGradient id="glowBlueL" cx="18%" cy="30%" r="48%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowGreenL" cx="80%" cy="68%" r="48%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="900" height="300" rx="18" fill="url(#bgLight)" stroke="#cbd5e1" stroke-width="1"/>
+  <rect width="900" height="300" rx="18" fill="url(#glowBlueL)"/>
+  <rect width="900" height="300" rx="18" fill="url(#glowGreenL)"/>
+
+  <!-- Header pill -->
+  <rect x="34" y="24" width="220" height="24" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <circle cx="48" cy="36" r="4" fill="#059669" class="pulse"/>
+  <text x="60" y="40" class="mono" font-size="10.5" fill="#475569">NO ROOT · NO CLOUD RELAY</text>
+
+  <!-- Left Top: Wi-Fi -->
+  <rect x="34" y="72" width="196" height="82" rx="12" fill="#ffffff" stroke="#93c5fd" stroke-width="1.4"/>
+  <text x="52" y="100" class="mono" font-size="11" fill="#2563eb">TRANSPORT_WIFI</text>
+  <text x="52" y="122" class="sans" font-size="15.5" font-weight="700" fill="#0f172a">Wi-Fi (Default)</text>
+  <text x="52" y="140" class="mono" font-size="10.5" fill="#475569">Primary · Unmetered</text>
+
+  <!-- Left Bottom: Cellular -->
+  <rect x="34" y="176" width="196" height="82" rx="12" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.4"/>
+  <text x="52" y="204" class="mono" font-size="11" fill="#059669">TRANSPORT_CELLULAR</text>
+  <text x="52" y="226" class="sans" font-size="15.5" font-weight="700" fill="#0f172a">Mobile Data</text>
+  <text x="52" y="244" class="mono" font-size="10.5" fill="#475569">Lease-capped · Guarded</text>
+
+  <!-- Animated links from networks to proxy -->
+  <path d="M 230 113 C 276 113, 276 146, 318 146" fill="none" stroke="#2563eb" stroke-width="2.5" class="flow-blue"/>
+  <path d="M 230 217 C 276 217, 276 184, 318 184" fill="none" stroke="#059669" stroke-width="2.5" class="flow-green"/>
+
+  <!-- Center: Local Boost Proxy -->
+  <rect x="318" y="80" width="264" height="170" rx="14" fill="#ffffff" stroke="#3b82f6" stroke-width="1.6"/>
+  <rect x="318" y="80" width="264" height="32" rx="14" fill="#eff6ff"/>
+  <rect x="318" y="98" width="264" height="14" fill="#eff6ff"/>
+  <text x="450" y="100" text-anchor="middle" class="mono" font-size="11" fill="#1d4ed8">127.0.0.1:8765</text>
+
+  <text x="450" y="138" text-anchor="middle" class="sans" font-size="18" font-weight="700" fill="#0f172a">Nuvio Boost Proxy</text>
+  <text x="450" y="158" text-anchor="middle" class="sans" font-size="12" fill="#475569">Local bonding &amp; addon router</text>
+
+  <rect x="340" y="176" width="68" height="22" rx="6" fill="#f1f5f9"/>
+  <text x="374" y="191" text-anchor="middle" class="mono" font-size="10.5" fill="#334155">HTTP</text>
+  <rect x="416" y="176" width="68" height="22" rx="6" fill="#f1f5f9"/>
+  <text x="450" y="191" text-anchor="middle" class="mono" font-size="10.5" fill="#334155">HLS/DASH</text>
+  <rect x="492" y="176" width="68" height="22" rx="6" fill="#f1f5f9"/>
+  <text x="526" y="191" text-anchor="middle" class="mono" font-size="10.5" fill="#334155">P2P/DHT</text>
+
+  <text x="450" y="226" text-anchor="middle" class="mono" font-size="10.5" fill="#047857">fsync budget · SOCKS5 · Wi-Fi fallback</text>
+
+  <!-- Animated link to Nuvio Player -->
+  <path d="M 582 165 L 668 165" fill="none" stroke="#2563eb" stroke-width="2.5" class="flow-blue"/>
+  <polygon points="668,160 678,165 668,170" fill="#2563eb"/>
+
+  <!-- Right: Nuvio ExoPlayer -->
+  <rect x="678" y="92" width="188" height="146" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+  <rect x="698" y="114" width="148" height="62" rx="9" fill="#f1f5f9" stroke="#e2e8f0"/>
+  <polygon points="762,132 762,158 784,145" fill="#2563eb"/>
+  <text x="772" y="198" text-anchor="middle" class="sans" font-size="15.5" font-weight="700" fill="#0f172a">Nuvio Player</text>
+  <text x="772" y="218" text-anchor="middle" class="mono" font-size="10.5" fill="#475569">Inline ExoPlayer / mpv</text>
+
+  <!-- Footer caption -->
+  <text x="866" y="278" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">GPL-3.0 · Android 7.0+ · Kotlin + Compose</text>
+</svg>

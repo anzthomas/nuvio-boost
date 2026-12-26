@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 260" width="900" height="260" role="img" aria-label="Nuvio Boost Architecture Diagram">
+  <title>Nuvio Boost Architecture</title>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+    <linearGradient id="archBgD" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0d12"/>
+      <stop offset="100%" stop-color="#0f131b"/>
+    </linearGradient>
+  </defs>
+  <rect width="900" height="260" rx="16" fill="url(#archBgD)" stroke="#1e293b" stroke-width="1"/>
+  <text x="30" y="34" class="mono" font-size="11" fill="#60a5fa">ARCHITECTURE · LOCAL LOOPBACK PIPELINE</text>
+
+  <!-- Step 1: Nuvio App -->
+  <rect x="28" y="64" width="170" height="148" rx="12" fill="#111827" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="113" y="96" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">CLIENT</text>
+  <text x="113" y="122" text-anchor="middle" class="sans" font-size="16" font-weight="700" fill="#f8fafc">Nuvio App</text>
+  <text x="113" y="144" text-anchor="middle" class="mono" font-size="10" fill="#64748b">Addon Manifest</text>
+  <text x="113" y="162" text-anchor="middle" class="mono" font-size="10" fill="#64748b">ExoPlayer / mpv</text>
+  <rect x="48" y="176" width="130" height="22" rx="5" fill="#1e293b"/>
+  <text x="113" y="191" text-anchor="middle" class="mono" font-size="9.5" fill="#93c5fd">NuvioCloudSync</text>
+
+  <!-- Arrow 1 -->
+  <line x1="198" y1="138" x2="226" y2="138" stroke="#3b82f6" stroke-width="2"/>
+  <polygon points="226,133 234,138 226,143" fill="#3b82f6"/>
+
+  <!-- Step 2: LocalBoostServer -->
+  <rect x="234" y="54" width="210" height="168" rx="12" fill="#111827" stroke="#3b82f6" stroke-opacity="0.6" stroke-width="1.4"/>
+  <text x="339" y="80" text-anchor="middle" class="mono" font-size="10.5" fill="#60a5fa">127.0.0.1:8765</text>
+  <text x="339" y="102" text-anchor="middle" class="sans" font-size="15" font-weight="700" fill="#f8fafc">LocalBoostServer</text>
+  <rect x="250" y="116" width="178" height="26" rx="6" fill="#162033"/>
+  <text x="339" y="133" text-anchor="middle" class="mono" font-size="10.5" fill="#cbd5e1">StremioAddonProxy</text>
+  <rect x="250" y="148" width="178" height="26" rx="6" fill="#162033"/>
+  <text x="339" y="165" text-anchor="middle" class="mono" font-size="10.5" fill="#cbd5e1">DynamicAddonRouter</text>
+  <rect x="250" y="180" width="178" height="26" rx="6" fill="#162033"/>
+  <text x="339" y="197" text-anchor="middle" class="mono" font-size="10.5" fill="#34d399">BoostPolicy · Budget</text>
+
+  <!-- Arrows 2 -> 3 -->
+  <line x1="444" y1="98" x2="474" y2="98" stroke="#60a5fa" stroke-width="1.8"/>
+  <line x1="444" y1="138" x2="474" y2="138" stroke="#60a5fa" stroke-width="1.8"/>
+  <line x1="444" y1="178" x2="474" y2="178" stroke="#10b981" stroke-width="1.8"/>
+
+  <!-- Step 3: Engines -->
+  <rect x="474" y="64" width="194" height="44" rx="9" fill="#111827" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="488" y="84" class="mono" font-size="11" font-weight="700" fill="#60a5fa">BoostedStreamProxy</text>
+  <text x="488" y="99" class="mono" font-size="9.5" fill="#94a3b8">HTTP byte-range striping</text>
+
+  <rect x="474" y="116" width="194" height="44" rx="9" fill="#111827" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="488" y="136" class="mono" font-size="11" font-weight="700" fill="#a5b4fc">HlsDashRewriter</text>
+  <text x="488" y="151" class="mono" font-size="9.5" fill="#94a3b8">.m3u8 / .mpd + prefetch</text>
+
+  <rect x="474" y="168" width="194" height="44" rx="9" fill="#111827" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="488" y="188" class="mono" font-size="11" font-weight="700" fill="#34d399">BoostedTorrentEngine</text>
+  <text x="488" y="203" class="mono" font-size="9.5" fill="#94a3b8">BEP-03/05/09/10/11/15/19/27</text>
+
+  <!-- Arrows 3 -> 4 -->
+  <line x1="668" y1="98" x2="698" y2="98" stroke="#3b82f6" stroke-width="1.8"/>
+  <line x1="668" y1="138" x2="698" y2="138" stroke="#3b82f6" stroke-width="1.8"/>
+  <line x1="668" y1="178" x2="698" y2="178" stroke="#10b981" stroke-width="1.8"/>
+
+  <!-- Step 4: Dual Network -->
+  <rect x="698" y="64" width="174" height="68" rx="10" fill="#111827" stroke="#1e3a8a" stroke-width="1.3"/>
+  <text x="785" y="92" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#60a5fa">Wi-Fi Interface</text>
+  <text x="785" y="112" text-anchor="middle" class="mono" font-size="9.5" fill="#94a3b8">Primary · Fallback</text>
+
+  <rect x="698" y="144" width="174" height="68" rx="10" fill="#111827" stroke="#065f46" stroke-width="1.3"/>
+  <text x="785" y="172" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#34d399">Cellular Interface</text>
+  <text x="785" y="192" text-anchor="middle" class="mono" font-size="9.5" fill="#94a3b8">SOCKS5 · SkipHostRules</text>
+
+  <text x="872" y="242" text-anchor="end" class="mono" font-size="10" fill="#64748b">boost-core (pure Kotlin JVM) · android-app (Compose + TileService)</text>
+</svg>

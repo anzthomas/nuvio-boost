@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88" width="88" height="88" role="img" aria-label="Nuvio Boost logo">
+  <defs>
+    <linearGradient id="nbBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#090d16"/>
+    </linearGradient>
+    <linearGradient id="nbBolt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="55%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="84" height="84" rx="22" fill="url(#nbBg)" stroke="#1e293b" stroke-width="2"/>
+  <path d="M49 16 L24 49 H42 L38 72 L64 38 H46 Z" fill="url(#nbBolt)" stroke="#e0f2fe" stroke-width="1" stroke-linejoin="round"/>
+  <circle cx="23" cy="24" r="3.5" fill="#3b82f6" fill-opacity="0.85"/>
+  <circle cx="65" cy="64" r="3.5" fill="#10b981" fill-opacity="0.85"/>
+</svg>

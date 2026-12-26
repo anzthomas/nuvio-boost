@@ -865,7 +865,25 @@ class BoostForegroundService : Service() {
     fun installDownloadedUpdate(context: Context): Boolean {
         val path = downloadedUpdatePath ?: return false
         val file = File(path)
-        if (!file.isFile) return false
+        if (!file.isFile) {
+            updateStatus = "Downloaded APK not found"
+            publishSnapshot()
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            updateStatus = "Allow \"Install unknown apps\" for Nuvio Boost, then tap Install APK again"
+            publishSnapshot()
+            return false
+        }
+        val archiveInfo = runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        }.getOrNull()
+        if (archiveInfo == null || archiveInfo.packageName != context.packageName) {
+            updateStatus = "APK failed validation (corrupt or wrong package) — try Browser download"
+            publishSnapshot()
+            return false
+        }
         return runCatching {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW).apply {

@@ -52,30 +52,29 @@ jobs:
       - name: Prepare APK and SHA-256
         id: pkg
         run: |
-          cp android-app/build/outputs/apk/release/android-app-release.apk NuvioBoost-v0.6.3.apk
-          HASH=$(sha256sum NuvioBoost-v0.6.3.apk | awk '{print $1}')
+          cp android-app/build/outputs/apk/release/android-app-release.apk NuvioBoost-v0.6.4.apk
+          HASH=$(sha256sum NuvioBoost-v0.6.4.apk | awk '{print $1}')
           echo "sha256=$HASH" >> "$GITHUB_OUTPUT"
           echo "SHA-256: $HASH"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NuvioBoost-v0.6.3-apk
-          path: NuvioBoost-v0.6.3.apk
+          name: NuvioBoost-v0.6.4-apk
+          path: NuvioBoost-v0.6.4.apk
 
-      - name: Attach APK to v0.6.3 release
+      - name: Attach APK to v0.6.4 release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.6.3
-          name: Nuvio Boost v0.6.3
+          tag_name: v0.6.4
+          name: Nuvio Boost v0.6.4
           prerelease: false
           body: |
-            Fix release:
-            - Fixed BitTorrent `MSG_REQUEST` sliding-window pipeline (`reqq`-aware, max 16 in-flight blocks + 6s stale retry) to stop `"Starting stream..."` hangs.
-            - Restored legacy upstream `http://` stream/tracker compatibility while enforcing HTTPS on GitHub, Supabase, and DoH endpoints.
-            - Increased peer socket timeout to 30s and added proxy error logging.
+            Updater fix release:
+            - Added `canRequestPackageInstalls()` check and `getPackageArchiveInfo()` APK validation before launching the installer.
+            - Added **Download via Browser (GitHub)** fallback button in Settings → App Updates.
             - SHA-256: `${{ steps.pkg.outputs.sha256 }}`
-          files: NuvioBoost-v0.6.3.apk
+          files: NuvioBoost-v0.6.4.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

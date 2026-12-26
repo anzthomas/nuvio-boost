@@ -1125,6 +1125,17 @@ private fun SettingsTab(s: BoostUiSnapshot) {
                         Text("Rollback to ${prev.tagName}", fontSize = 11.sp, color = TextMuted)
                     }
                 }
+                s.latestRelease?.htmlUrl?.takeIf { it.startsWith("https://") }?.let { pageUrl ->
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl)))
+                            }
+                        },
+                    ) {
+                        Text("Download via Browser (GitHub)", fontSize = 11.sp, color = AccentBlue)
+                    }
+                }
             }
         }
 

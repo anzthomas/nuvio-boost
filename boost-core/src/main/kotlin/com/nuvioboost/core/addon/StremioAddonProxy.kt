@@ -144,7 +144,7 @@ class StremioAddonProxy(
         }
         val manifest = buildJsonObject {
             put("id", "com.nuvioboost.addon")
-            put("version", "0.6.3")
+            put("version", "0.6.4")
             put("name", "Nuvio Boost (Wi-Fi + Mobile)")
             put(
                 "description",
